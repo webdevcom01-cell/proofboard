@@ -25,14 +25,14 @@ Checked against the Next.js 16.4.5 documentation on 2026-12-21:
 
 `cacheComponents: false`. This is a local app that always reads fresh data from SQLite, so nothing is cached or prerendered from the database.
 
-Both pages export `export const dynamic = "force-dynamic"`, so they render on every request. Checked against the Next.js 16.4.5 documentation on 2026-12-21: this route segment config is supported without Cache Components, and a route that exports it errors once `cacheComponents` is enabled, so the two settings go together. The production build in `/verify` proves it: a run submitted after the build must appear in the list.
+Every page exports `export const dynamic = "force-dynamic"`, so it renders on every request. Only `/` exists today; `/runs/[id]` (Slice 6) must export it as well. Checked against the Next.js 16.4.5 documentation on 2026-12-21: this route segment config is supported without Cache Components, and a route that exports it errors once `cacheComponents` is enabled, so the two settings go together. The production build in `/verify` proves it: a run submitted after the build must appear in the list.
 
 ## 2. Modules and boundaries
 
 | Module | Holds | May import |
 |---|---|---|
-| `domain` | Types, input validation, the note rule, superseded, image type detection, the local-request check. No I/O | Nothing from the other three |
-| `db` | Schema, queries. The only module that imports `better-sqlite3` | `domain` |
+| `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check. No I/O | Nothing from the other three |
+| `db` | Schema, queries, including superseded in the list query. The only module that imports `better-sqlite3` | `domain` |
 | `storage` | Artifact files. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
 
@@ -43,7 +43,7 @@ The rule is configured per layer through Biome `overrides`:
 - `options.paths` restricts the packages: `better-sqlite3`, `fs`, `node:fs`, `fs/promises`, `node:fs/promises`.
 - `options.patterns` restricts the imports between modules.
 
-`src/testing` holds test-only helpers, such as the temporary data directory that the database and handler tests use. It is outside the four modules and is the one exception to the `node:fs` rule; only tests import it.
+`src/testing` holds test-only helpers, such as the temporary data directory that the database and handler tests use. It is outside the four modules and is the one exception to the `node:fs` rule; only tests import it. The Biome plugin `biome/no-testing-imports.grit` enforces that: an import of `testing` from any file other than `*.test.ts` or `*.test.tsx` is an error. It is a plugin and not one more `noRestrictedImports` override, because a later override replaces the options of the earlier ones and would silently disable the layer boundaries.
 
 Validation is hand-written and returns `Result`. No validation library.
 
@@ -120,7 +120,7 @@ The `testdiff` report is stored raw in one column and parsed when read. It is no
 
 ### Derived values
 
-- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch` is newer. Computed in the list query.
+- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch`, whatever its status, is newer. Computed only in SQL, in the `db` list query, over all runs and not only the listed ones.
 - **Order of runs:** "newer" and "newest first" always compare `(created_at, rowid)`. `rowid` breaks the tie when two runs carry the same `created_at`, which happens when they arrive in the same millisecond (in Vitest, for example), so the order and the superseded label are deterministic.
 - **Counts in the list:** failed checks, `findings`, `allowed` and screenshots are computed when read, not stored.
 
@@ -159,12 +159,18 @@ type CheckInput = {
 
 `repo`, `branch`, `title`, `name` and `command` must be non-empty after trimming.
 
+- The `run` part may be sent as text or as a file.
+- Strings are stored as sent: nothing is trimmed or normalised, except `commitSha`, which is lowercased.
+- `null` is invalid for an optional field; leave the field out instead.
+- Unknown JSON fields are ignored.
+- "Characters" in the limits below means the JavaScript string `length` (UTF-16 code units).
+
 Limits:
 
 | Field | Limit |
 |---|---|
 | `repo`, `branch`, `title`, check `name` | 200 characters each |
-| `prUrl` | 500 characters, and it must start with `http://` or `https://` |
+| `prUrl` | 500 characters, and it must start with `http://` or `https://`, in lowercase only |
 | Check `command` | 2000 characters |
 | `checks` | 1 to 50 per run |
 | `outputTail` | 65536 bytes as UTF-8, measured with `Buffer.byteLength` |
@@ -212,7 +218,7 @@ Anything else is rejected. The detected type decides the stored `mime_type` and 
 
 A process killed between steps 3 and 4 leaves files without a run. They are harmless and v0.1 has no cleaner.
 
-The orchestration is a function in the `app` module, outside the route file, that takes the `db` and `storage` operations as arguments. That is the seam the rollback test uses to make a write fail.
+The orchestration is a function in the `app` module, outside the route file, that takes the `db` and `storage` operations as arguments. That is the seam for the storage failure test in Slice 5. The database rollback test does not use it: it forces the failure with a SQLite trigger and goes through the real `POST`.
 
 ### Responses
 
@@ -282,6 +288,8 @@ Three measures replace authentication. Rate limiting is left out on purpose: the
 2. **`Host` check on every request**, in `proxy.ts`. The proxy covers every route, not only `/api/*`, so the check also applies to the pages and to the artifacts. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write. Next.js answers its own path normalization redirects (308, for example `/runs/` to `/runs`) before the proxy runs. They carry no data, and the redirect target is still checked.
 3. **`Origin` check when the header is present.** Its hostname must be `127.0.0.1` or `localhost`, again without a fixed port. A request without `Origin` passes, so `curl` and the verifier script work.
 
+Both headers are matched strictly, as whole strings: `localhost` or `127.0.0.1` with an optional port, and nothing else. So `[::1]`, a `Host` with a trailing slash, and an `Origin` of `null` or with a trailing slash are rejected, and the `Origin` scheme must be `http` or `https`.
+
 A failed check returns 403.
 
 The decision is the function `isLocalRequest(host, origin)` in `domain`; `proxy.ts` only calls it. Both are tested.
@@ -339,8 +347,8 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, superseded, `isLocalRequest`.
-- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list filters, the 100-row limit, counts, "—" versus 0.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`.
+- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
   - a forced file-write failure and a forced database failure each leave no row and no `artifacts/<runId>/`;
