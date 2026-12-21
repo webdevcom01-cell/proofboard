@@ -269,7 +269,9 @@ Looks the artifact up by id in the database and builds the file path from the st
 ### Run list (`/`)
 
 - Filters live in URL search parameters: `repo`, and `status` with the values `pending` (default), `approved`, `needs-fix`, `all`.
-- The repo filter offers the distinct `repo` values of existing runs.
+- A missing, unknown or repeated `status` means `pending`.
+- A missing, empty or repeated `repo` means all repos. Otherwise `repo` is an exact match.
+- The repo filter offers the distinct `repo` values of existing runs. A `repo` without runs stays selected above the "No runs match these filters." message.
 - Newest first, by `(created_at, rowid)` (section 3). At most 100 rows, no pagination.
 - A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, and the superseded label.
 - When the run has no `testdiff` report, the `findings` and `allowed` cells show "—", not 0 (R5).
