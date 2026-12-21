@@ -1,6 +1,15 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDatabase, getDatabase } from "@/db/connection";
-import { createTempDirectory, removeTempDirectory } from "@/testing/temp-dir";
+import {
+  createTempDirectory,
+  listTree,
+  pathExists,
+  readTestFile,
+  removeTempDirectory,
+  writeTestFile,
+} from "@/testing/temp-dir";
 import * as routeModule from "./route";
 
 const { POST } = routeModule;
@@ -10,6 +19,8 @@ const COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const UNKNOWN_PART =
+  'Send one "run" part and at most 20 "screenshot" parts; no other part is accepted.';
 
 let dataDirectory: string;
 
@@ -49,7 +60,7 @@ function runRequest(run: unknown): Request {
   return multipartRequest([["run", JSON.stringify(run)]]);
 }
 
-function rows(table: "runs" | "checks"): unknown[] {
+function rows(table: "runs" | "checks" | "artifacts"): unknown[] {
   return getDatabase().prepare(`SELECT * FROM ${table} ORDER BY rowid`).all();
 }
 
@@ -223,17 +234,14 @@ describe("POST /api/runs: invalid_request", () => {
     );
   });
 
-  it.each([
-    ["screenshot", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.png")],
-    ["note", "text"],
-  ])("rejects an extra %s part", async (name, value) => {
+  it.each([["note", "text"]])("rejects an extra %s part", async (name, value) => {
     await expectRejected(
       multipartRequest([
         ["run", JSON.stringify(validRun())],
         [name, value],
       ]),
       "invalid_request",
-      'Send only the "run" part; no other part is accepted.',
+      UNKNOWN_PART,
     );
   });
 });
@@ -327,6 +335,256 @@ describe("POST /api/runs: internal error", () => {
     expect(await response.text()).toBe('{"error":{"code":"internal"}}');
     expect(response.status).toBe(500);
     expect(logError).toHaveBeenCalledOnce();
+  });
+});
+
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG = [0xff, 0xd8, 0xff, 0xe0];
+const WEBP = [0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50];
+
+function image(signature: readonly number[], name: string, type = "", extra = 0): File {
+  const bytes = new Uint8Array(signature.length + extra);
+  bytes.set(signature);
+  bytes.fill(0x5a, signature.length);
+  return new File([bytes], name, { type });
+}
+
+function screenshotRequest(...screenshots: readonly (string | File)[]): Request {
+  return multipartRequest([
+    ["run", JSON.stringify(validRun())],
+    ...screenshots.map((screenshot) => ["screenshot", screenshot] as const),
+  ]);
+}
+
+async function bytesOf(file: File): Promise<Uint8Array> {
+  return new Uint8Array(await file.arrayBuffer());
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** The run directories below `artifacts`, if that directory exists. */
+function runDirectories(): string[] {
+  const artifacts = path.join(dataDirectory, "artifacts");
+  return pathExists(artifacts) ? listTree(artifacts) : [];
+}
+
+async function expectScreenshotRejected(
+  request: Request,
+  code: string,
+  message: string,
+): Promise<void> {
+  await expectRejected(request, code, message);
+  expect(rows("artifacts")).toEqual([]);
+  expect(listTree(dataDirectory)).not.toContain("artifacts");
+}
+
+describe("POST /api/runs: screenshots", () => {
+  it("stores the rows in order and the same bytes on disk", async () => {
+    const png = image(PNG, "first.png", "image/png", 100);
+    const jpeg = image(JPEG, " second shot.jpeg ", "image/jpeg", 7);
+
+    const response = await POST(screenshotRequest(png, jpeg));
+    const { id } = (await response.json()) as { id: string };
+
+    expect(response.status).toBe(201);
+    const artifacts = rows("artifacts") as { id: string }[];
+    expect(artifacts).toEqual([
+      {
+        id: expect.stringMatching(UUID),
+        run_id: id,
+        position: 0,
+        original_name: "first.png",
+        mime_type: "image/png",
+        size_bytes: 108,
+        sha256: sha256(await bytesOf(png)),
+      },
+      {
+        id: expect.stringMatching(UUID),
+        run_id: id,
+        position: 1,
+        original_name: " second shot.jpeg ",
+        mime_type: "image/jpeg",
+        size_bytes: 11,
+        sha256: sha256(await bytesOf(jpeg)),
+      },
+    ]);
+    const [first, second] = artifacts.map((artifact) => artifact.id);
+    expect(listTree(path.join(dataDirectory, "artifacts"))).toEqual(
+      [id, path.join(id, `${first}.png`), path.join(id, `${second}.jpg`)].toSorted(),
+    );
+    const runDirectory = path.join(dataDirectory, "artifacts", id);
+    expect(new Uint8Array(readTestFile(path.join(runDirectory, `${first}.png`)))).toEqual(
+      await bytesOf(png),
+    );
+    expect(new Uint8Array(readTestFile(path.join(runDirectory, `${second}.jpg`)))).toEqual(
+      await bytesOf(jpeg),
+    );
+  });
+
+  it("takes the type from the content when the Content-Type and the name disagree", async () => {
+    const response = await POST(screenshotRequest(image(WEBP, "shot.png", "image/png")));
+    const { id } = (await response.json()) as { id: string };
+
+    expect(response.status).toBe(201);
+    const [artifact] = rows("artifacts") as { id: string; mime_type: string }[];
+    expect(artifact?.mime_type).toBe("image/webp");
+    expect(runDirectories()).toEqual([id, path.join(id, `${artifact?.id}.webp`)]);
+  });
+
+  it("does not create the artifacts directory for a run without screenshots", async () => {
+    const response = await POST(runRequest(validRun()));
+
+    expect(response.status).toBe(201);
+    expect(rows("artifacts")).toEqual([]);
+    expect(listTree(dataDirectory)).not.toContain("artifacts");
+  });
+
+  it("accepts 20 screenshots", async () => {
+    const screenshots = Array.from({ length: 20 }, (_, index) => image(PNG, `${index}.png`));
+
+    const response = await POST(screenshotRequest(...screenshots));
+
+    expect(response.status).toBe(201);
+    expect(rows("artifacts")).toHaveLength(20);
+  });
+});
+
+describe("POST /api/runs: invalid_screenshot", () => {
+  it("rejects HTML named .png and sent as image/png", async () => {
+    const html = new File(["<!doctype html><html></html>"], "x.png", { type: "image/png" });
+
+    await expectScreenshotRejected(
+      screenshotRequest(image(PNG, "ok.png"), html),
+      "invalid_screenshot",
+      "screenshot[1]: must be a PNG, JPEG or WebP image",
+    );
+  });
+
+  it("rejects an empty file", async () => {
+    await expectScreenshotRejected(
+      screenshotRequest(new File([], "empty.png", { type: "image/png" })),
+      "invalid_screenshot",
+      "screenshot[0]: must be a PNG, JPEG or WebP image",
+    );
+  });
+
+  it("rejects a screenshot sent as text", async () => {
+    await expectScreenshotRejected(
+      screenshotRequest(image(PNG, "ok.png"), "not a file"),
+      "invalid_screenshot",
+      "screenshot[1]: must be a file, not a text field",
+    );
+  });
+
+  it("rejects 21 screenshots", async () => {
+    const screenshots = Array.from({ length: 21 }, (_, index) => image(PNG, `${index}.png`));
+
+    await expectScreenshotRejected(
+      screenshotRequest(...screenshots),
+      "invalid_screenshot",
+      "screenshot: send at most 20 files, got 21",
+    );
+  });
+
+  it("rejects a screenshot of 10485761 bytes", async () => {
+    await expectScreenshotRejected(
+      screenshotRequest(image(PNG, "big.png", "image/png", 10485761 - PNG.length)),
+      "invalid_screenshot",
+      "screenshot[0]: must be at most 10485760 bytes, got 10485761",
+    );
+  });
+
+  it.each([
+    ["blank", " ", "screenshot[0]: the file name must not be blank"],
+    [
+      "256 characters long",
+      `${"n".repeat(252)}.png`,
+      "screenshot[0]: the file name must be at most 255 characters, got 256",
+    ],
+  ])("rejects a file name that is %s", async (_case, name, message) => {
+    await expectScreenshotRejected(
+      screenshotRequest(image(PNG, name)),
+      "invalid_screenshot",
+      message,
+    );
+  });
+
+  it("checks the run before the screenshots", async () => {
+    const html = new File(["<html>"], "x.png", { type: "image/png" });
+
+    await expectScreenshotRejected(
+      multipartRequest([
+        ["run", JSON.stringify({ ...validRun(), title: "" })],
+        ["screenshot", html],
+      ]),
+      "invalid_run",
+      "title: must not be blank",
+    );
+  });
+
+  it("rejects an unknown part next to a valid screenshot", async () => {
+    await expectScreenshotRejected(
+      multipartRequest([
+        ["run", JSON.stringify(validRun())],
+        ["screenshot", image(PNG, "ok.png")],
+        ["screenshots", image(PNG, "ok.png")],
+      ]),
+      "invalid_request",
+      UNKNOWN_PART,
+    );
+  });
+});
+
+describe("POST /api/runs: screenshot rollback (R9)", () => {
+  async function expectInternalError(request: Request): Promise<void> {
+    const response = await POST(request);
+
+    expect(await response.text()).toBe('{"error":{"code":"internal"}}');
+    expect(response.status).toBe(500);
+    expect(rows("runs")).toEqual([]);
+    expect(rows("checks")).toEqual([]);
+    expect(rows("artifacts")).toEqual([]);
+  }
+
+  it("removes the run directory when the second artifact row fails", async () => {
+    const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    getDatabase().exec(
+      `CREATE TRIGGER fail_second_artifact BEFORE INSERT ON artifacts WHEN NEW.position = 1
+       BEGIN SELECT RAISE(ABORT, 'forced failure in /secret/path'); END`,
+    );
+
+    await expectInternalError(screenshotRequest(image(PNG, "a.png"), image(JPEG, "b.jpg")));
+
+    expect(runDirectories()).toEqual([]);
+    expect(logError).toHaveBeenCalledOnce();
+    expect(String(logError.mock.calls[0]?.[1])).toContain("forced failure");
+  });
+
+  it("answers 500 when artifacts is a regular file and leaves it as it was", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const artifacts = path.join(dataDirectory, "artifacts");
+    writeTestFile(artifacts, "not a directory");
+
+    await expectInternalError(screenshotRequest(image(PNG, "a.png")));
+
+    expect(readTestFile(artifacts).toString()).toBe("not a directory");
+    expect(listTree(dataDirectory).filter((entry) => entry.startsWith("artifacts"))).toEqual([
+      "artifacts",
+    ]);
+  });
+
+  it("answers 500 for a data directory that does not exist and does not create it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const missing = path.join(dataDirectory, "missing");
+    vi.stubEnv("PROOFBOARD_DATA_DIR", missing);
+
+    const response = await POST(screenshotRequest(image(PNG, "a.png")));
+
+    expect(await response.text()).toBe('{"error":{"code":"internal"}}');
+    expect(response.status).toBe(500);
+    expect(pathExists(missing)).toBe(false);
   });
 });
 
