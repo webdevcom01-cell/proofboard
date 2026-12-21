@@ -9,7 +9,7 @@ Anything marked UNVERIFIED was not checked against documentation or a running to
 Chosen and verified by Buky before this design:
 
 - Next.js >= 16.5.3 (App Router), strict TypeScript, Node 22.22.3, `@types/node` ^22.0.0.
-- SQLite through `better-sqlite3` 13.x.
+- SQLite through `better-sqlite3` 13.x. `.npmrc` sets `ignore-scripts=true`, because `npm ci` would otherwise run an implicit `node-gyp rebuild` for it, which downloads headers from nodejs.org although the package ships prebuilt binaries; a future dependency that needs its install script must be handled explicitly.
 - Biome >= 2.6: `noRestrictedImports` for module boundaries, `noSkippedTests: "error"`, `noFocusedTests: "error"`.
 - Vitest 5 for domain, database and handler tests.
 - Playwright for `*.spec.ts` and the project `/verify` skill.
