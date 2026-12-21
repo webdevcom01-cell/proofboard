@@ -150,7 +150,7 @@ type CheckInput = {
   readonly name: string;
   readonly status: "passed" | "failed" | "skipped";
   readonly command: string;
-  /** When present: a finite number, >= 0. */
+  /** When present: whole milliseconds, a safe integer >= 0. */
   readonly durationMs?: number;
   /** At most 65536 UTF-8 bytes. */
   readonly outputTail?: string;

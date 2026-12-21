@@ -264,15 +264,25 @@ describe("parseRunInput: check status", () => {
 });
 
 describe("parseRunInput: check durationMs", () => {
-  const invalid = "checks[0].durationMs: must be a finite number, 0 or greater, when present";
+  const invalid =
+    "checks[0].durationMs: must be a whole number of milliseconds, 0 or greater, when present";
 
-  it.each([0, 1, 1.5, 86_400_000])("accepts %j", (durationMs) => {
+  it.each([0, 1, 86_400_000, Number.MAX_SAFE_INTEGER])("accepts %j", (durationMs) => {
     const result = parseRunInput(runWithCheck({ ...minimalCheck(), durationMs }));
 
     expect(result).toMatchObject({ ok: true, value: { checks: [{ durationMs }] } });
   });
 
-  it.each([[-1], [-0.001], [Number.NaN], ["5"], [null]])("rejects %j", (durationMs) => {
+  it.each([
+    [1.5],
+    [Number.MAX_SAFE_INTEGER + 1],
+    [-1],
+    [-0.001],
+    [Number.POSITIVE_INFINITY],
+    [Number.NaN],
+    ["5"],
+    [null],
+  ])("rejects %j", (durationMs) => {
     expectError(runWithCheck({ ...minimalCheck(), durationMs }), invalid);
   });
 
