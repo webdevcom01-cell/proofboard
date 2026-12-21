@@ -1,11 +1,11 @@
 import path from "node:path";
 import Database from "better-sqlite3";
+import { DATA_DIRECTORY_VARIABLE, parseDataDirectory } from "@/domain/data-directory";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema";
 
 export type DatabaseConnection = Database.Database;
 
 const DATABASE_FILE_NAME = "proofboard.db";
-const DATA_DIRECTORY_VARIABLE = "PROOFBOARD_DATA_DIR";
 
 let sharedConnection: DatabaseConnection | undefined;
 
@@ -53,13 +53,11 @@ export function openDatabase(dataDirectory: string): DatabaseConnection {
 }
 
 function readDataDirectory(): string {
-  const dataDirectory = process.env[DATA_DIRECTORY_VARIABLE];
-  if (dataDirectory === undefined || dataDirectory.trim() === "") {
-    throw new Error(
-      `${DATA_DIRECTORY_VARIABLE} is not set. Set it to an existing directory that holds the board's data.`,
-    );
+  const dataDirectory = parseDataDirectory(process.env[DATA_DIRECTORY_VARIABLE]);
+  if (!dataDirectory.ok) {
+    throw new Error(dataDirectory.error);
   }
-  return dataDirectory;
+  return dataDirectory.value;
 }
 
 /**
