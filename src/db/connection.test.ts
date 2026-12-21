@@ -1,4 +1,5 @@
 import path from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTempDirectory, pathExists, removeTempDirectory } from "@/testing/temp-dir";
 import { closeDatabase, type DatabaseConnection, getDatabase, openDatabase } from "./connection";
@@ -50,6 +51,7 @@ afterEach(() => {
     database.close();
   }
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   removeTempDirectory(dataDirectory);
 });
 
@@ -99,6 +101,16 @@ describe("openDatabase", () => {
     expect(() => open()).toThrow(
       `The database has schema version ${SCHEMA_VERSION + 1}, but this code knows only version ${SCHEMA_VERSION}.`,
     );
+  });
+
+  it("closes the connection when the open fails after connecting", () => {
+    const database = open();
+    database.pragma(`user_version = ${SCHEMA_VERSION + 1}`);
+    database.close();
+    const close = vi.spyOn(Database.prototype, "close");
+
+    expect(() => open()).toThrow("The database has schema version");
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("throws for a missing directory and does not create it", () => {
