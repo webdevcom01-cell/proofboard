@@ -114,6 +114,8 @@ CREATE TABLE artifacts (
 
 CREATE INDEX runs_repo_branch_created ON runs (repo, branch, created_at);
 CREATE INDEX runs_status_created ON runs (status, created_at);
+CREATE INDEX checks_run_position ON checks (run_id, position);
+CREATE INDEX artifacts_run_position ON artifacts (run_id, position);
 ```
 
 The `testdiff` report is stored raw in one column and parsed when read. It is not normalised into tables.

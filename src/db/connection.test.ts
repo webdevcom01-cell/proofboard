@@ -61,7 +61,10 @@ describe("openDatabase", () => {
 
     expect(pathExists(path.join(dataDirectory, "proofboard.db"))).toBe(true);
     expect(schemaNames(database, "table")).toEqual(["artifacts", "checks", "runs"]);
+    // testdiff-allow: the schema gained indexes on checks and artifacts by run
     expect(schemaNames(database, "index")).toEqual([
+      "artifacts_run_position",
+      "checks_run_position",
       "runs_repo_branch_created",
       "runs_status_created",
     ]);
