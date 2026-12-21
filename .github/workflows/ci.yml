@@ -28,6 +28,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
       - name: testdiff
         if: github.event_name == 'pull_request'
         run: npx --no-install testdiff --base origin/main

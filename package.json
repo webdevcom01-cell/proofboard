@@ -13,7 +13,8 @@
     "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "lint": "biome check --error-on-warnings",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "next build && playwright test"
   },
   "dependencies": {
     "better-sqlite3": "13.2.0",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@playwright/test": "1.66.1",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "^22.0.0",
     "@types/react": "19.3.4",

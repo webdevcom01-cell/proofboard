@@ -1,0 +1,187 @@
+import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
+
+const NO_RUNS_MESSAGE = "No runs match these filters.";
+
+type Submission = {
+  readonly repo: string;
+  readonly branch: string;
+  readonly title: string;
+  /** One hexadecimal digit, repeated into a full commit SHA. */
+  readonly shaDigit: string;
+  readonly checks?: readonly ("passed" | "failed" | "skipped")[];
+};
+
+/** Data reaches the board only through the real ingest endpoint. */
+async function submitRun(request: APIRequestContext, submission: Submission): Promise<void> {
+  const run = {
+    repo: submission.repo,
+    branch: submission.branch,
+    commitSha: submission.shaDigit.repeat(40),
+    title: submission.title,
+    checks: (submission.checks ?? ["passed"]).map((status, index) => ({
+      name: `check ${index}`,
+      status,
+      command: "npm test",
+    })),
+  };
+  const response = await request.post("/api/runs", { multipart: { run: JSON.stringify(run) } });
+  expect(response.status()).toBe(201);
+}
+
+function runRows(page: Page): Locator {
+  return page.locator("tbody tr");
+}
+
+test("lists runs submitted after the build, newest first", async ({ page, request }) => {
+  await submitRun(request, {
+    repo: "e2e-order",
+    branch: "feat/first",
+    title: "First run",
+    shaDigit: "a",
+  });
+  await submitRun(request, {
+    repo: "e2e-order",
+    branch: "feat/second",
+    title: "Second run",
+    shaDigit: "b",
+  });
+
+  await page.goto("/");
+
+  await expect(page.getByRole("columnheader")).toHaveText([
+    "Repo",
+    "Branch",
+    "SHA",
+    "Title",
+    "Failed checks",
+    "Status",
+  ]);
+  await expect(runRows(page).nth(0).getByRole("cell")).toHaveText([
+    "e2e-order",
+    "feat/second",
+    "bbbbbbb",
+    "Second run",
+    "0",
+    "pending",
+  ]);
+  await expect(runRows(page).nth(1).getByRole("cell")).toHaveText([
+    "e2e-order",
+    "feat/first",
+    "aaaaaaa",
+    "First run",
+    "0",
+    "pending",
+  ]);
+});
+
+test("labels the older pending run of a branch as superseded, not the newest", async ({
+  page,
+  request,
+}) => {
+  const branch = { repo: "e2e-retry", branch: "feat/retry" };
+  await submitRun(request, { ...branch, title: "First attempt", shaDigit: "1" });
+  await submitRun(request, { ...branch, title: "Second attempt", shaDigit: "2" });
+
+  await page.goto("/?repo=e2e-retry");
+
+  await expect(runRows(page)).toHaveCount(2);
+  const newest = runRows(page).nth(0);
+  const older = runRows(page).nth(1);
+  await expect(newest.getByRole("cell").nth(3)).toHaveText("Second attempt");
+  await expect(newest.getByRole("cell").nth(5)).toHaveText("pending");
+  await expect(newest.getByText("superseded", { exact: true })).toHaveCount(0);
+  await expect(older.getByRole("cell").nth(3)).toHaveText("First attempt");
+  await expect(older.getByRole("cell").nth(5)).toHaveText("pending superseded");
+  await expect(older.getByText("superseded", { exact: true })).toBeVisible();
+});
+
+test("counts the failed checks of each run", async ({ page, request }) => {
+  await submitRun(request, {
+    repo: "e2e-checks",
+    branch: "feat/green",
+    title: "All green",
+    shaDigit: "3",
+    checks: ["passed", "skipped"],
+  });
+  await submitRun(request, {
+    repo: "e2e-checks",
+    branch: "feat/red",
+    title: "Two red",
+    shaDigit: "4",
+    checks: ["failed", "passed", "failed", "skipped"],
+  });
+
+  await page.goto("/?repo=e2e-checks");
+
+  await expect(runRows(page)).toHaveCount(2);
+  await expect(runRows(page).nth(0).getByRole("cell")).toContainText(["Two red", "2"]);
+  await expect(runRows(page).nth(1).getByRole("cell")).toContainText(["All green", "0"]);
+});
+
+test("filters by repo and status and keeps both selected", async ({ page, request }) => {
+  await submitRun(request, {
+    repo: "e2e-filter-a",
+    branch: "main",
+    title: "Run of A",
+    shaDigit: "5",
+  });
+  await submitRun(request, {
+    repo: "e2e-filter-b",
+    branch: "main",
+    title: "Run of B",
+    shaDigit: "6",
+  });
+  const repo = page.getByLabel("Repo");
+  const status = page.getByLabel("Status");
+  const apply = page.getByRole("button", { name: "Apply" });
+
+  await page.goto("/");
+  await expect(repo).toHaveValue("");
+  await expect(status).toHaveValue("pending");
+  await expect(page.getByRole("cell", { name: "Run of A" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Run of B" })).toBeVisible();
+
+  await repo.selectOption("e2e-filter-a");
+  await apply.click();
+
+  await expect(page).toHaveURL(/[?&]repo=e2e-filter-a(&|$)/);
+  await expect(repo).toHaveValue("e2e-filter-a");
+  await expect(status).toHaveValue("pending");
+  await expect(runRows(page)).toHaveCount(1);
+  await expect(runRows(page).getByRole("cell").nth(3)).toHaveText("Run of A");
+
+  // Every run is pending: the decision endpoint comes in Slice 7.
+  await status.selectOption("approved");
+  await apply.click();
+
+  await expect(page).toHaveURL(/[?&]status=approved(&|$)/);
+  await expect(repo).toHaveValue("e2e-filter-a");
+  await expect(status).toHaveValue("approved");
+  await expect(page.getByText(NO_RUNS_MESSAGE)).toBeVisible();
+  await expect(runRows(page)).toHaveCount(0);
+
+  await status.selectOption("all");
+  await apply.click();
+
+  await expect(repo).toHaveValue("e2e-filter-a");
+  await expect(status).toHaveValue("all");
+  await expect(runRows(page)).toHaveCount(1);
+  await expect(runRows(page).getByRole("cell").nth(3)).toHaveText("Run of A");
+});
+
+test("shows the message for an unknown repo and keeps it selected", async ({ page, request }) => {
+  await submitRun(request, {
+    repo: "e2e-known",
+    branch: "main",
+    title: "Known run",
+    shaDigit: "7",
+  });
+
+  await page.goto("/?repo=e2e-no-such-repo&status=all");
+
+  await expect(page.getByText(NO_RUNS_MESSAGE)).toBeVisible();
+  await expect(runRows(page)).toHaveCount(0);
+  await expect(page.getByLabel("Repo")).toHaveValue("e2e-no-such-repo");
+  await expect(page.getByLabel("Repo").locator("option:checked")).toHaveText("e2e-no-such-repo");
+  await expect(page.getByLabel("Status")).toHaveValue("all");
+});
