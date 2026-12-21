@@ -68,7 +68,12 @@ function RunRow({ run }: { readonly run: RunListItem }): JSX.Element {
       <td>
         {run.status}
         {/* R3: a label next to the status, not a fourth status. */}
-        {run.superseded && <span className="superseded">superseded</span>}
+        {run.superseded && (
+          <>
+            {" "}
+            <span className="superseded">superseded</span>
+          </>
+        )}
       </td>
     </tr>
   );
