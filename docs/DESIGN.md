@@ -33,7 +33,7 @@ Every page exports `export const dynamic = "force-dynamic"`, so it renders on ev
 |---|---|---|
 | `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check. No I/O | Nothing from the other three |
 | `db` | Schema, queries, including superseded in the list query. The only module that imports `better-sqlite3` | `domain` |
-| `storage` | Artifact files. The only module that imports `node:fs` | `domain` |
+| `storage` | Artifact files: writing a run's images and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
 
 `style.noRestrictedImports` enforces: `better-sqlite3` only in `db`, the file system modules only in `storage`, and `domain` imports none of the others. Pages and route handlers reach the database and the disk only through `db` and `storage`.
@@ -44,6 +44,8 @@ The rule is configured per layer through Biome `overrides`:
 - `options.patterns` restricts the imports between modules.
 
 `src/testing` holds test-only helpers, such as the temporary data directory that the database and handler tests use. It is outside the four modules and is the one exception to the `node:fs` rule; only tests import it. The Biome plugin `biome/no-testing-imports.grit` enforces that: an import of `testing` from any file other than `*.test.ts` or `*.test.tsx` is an error. It is a plugin and not one more `noRestrictedImports` override, because a later override replaces the options of the earlier ones and would silently disable the layer boundaries.
+
+`db` and `storage` are the only modules that read `process.env`. Each reads `PROOFBOARD_DATA_DIR` itself and passes the value to one pure function in `domain`, `parseDataDirectory`, which returns a `Result`; `domain` never reads the environment.
 
 Validation is hand-written and returns `Result`. No validation library.
 
@@ -133,7 +135,7 @@ One `multipart/form-data` request:
 | Part | Count | Content |
 |---|---|---|
 | `run` | exactly 1 | JSON, the `RunInput` below |
-| `screenshot` | 0 to 20 | Image file, at most 10 MB each |
+| `screenshot` | 0 to 20 | Image file, at most 10 MB each (10485760 bytes) |
 
 ```ts
 type RunInput = {
@@ -215,19 +217,38 @@ The type comes from the file's first bytes, never from the declared `Content-Typ
 | JPEG | `FF D8 FF` |
 | WebP | `RIFF` at offset 0 and `WEBP` at offset 8 |
 
-Anything else is rejected. The detected type decides the stored `mime_type` and the file extension.
+Anything else is rejected. The detected type decides the stored `mime_type` and the file extension (`png`, `jpg`, `webp`). Only the signature is checked, never the whole image, so a damaged image with a valid signature is accepted.
+
+Rules for the `screenshot` parts:
+
+- At most 20 parts, each at most 10485760 bytes (10 MiB). Input shorter than a signature, including an empty file, is not an image.
+- A `screenshot` part must be a file. Sent as a text field it is rejected.
+- The file name must be non-empty after trimming and at most 255 characters. It is stored as sent, only for display, and never becomes part of a path.
+- Every failure is 400 `invalid_screenshot`, with a message that names the file by position, for example `screenshot[2]: must be a PNG, JPEG or WebP image`. The count error names no position: `screenshot: send at most 20 files, got 21`.
 
 ### Order of work and rollback (R9)
 
-1. Parse and validate the `run` part and every screenshot in memory. Any failure returns 400 and nothing has been written.
-2. Generate the run id and the artifact ids.
-3. Write the files to `artifacts/<runId>/`.
-4. In one transaction, insert the run, its checks and its artifact rows.
-5. If step 3 or 4 fails, remove `artifacts/<runId>/` and return 500.
+1. Check the parts: one `run` part and only `screenshot` parts besides it.
+2. Parse and validate the `run` part.
+3. Check the number, names and sizes of the screenshots, without reading their content.
+4. Read each screenshot and detect its type from its content.
+5. Any failure so far returns 400, and nothing has been written.
+6. Open the database. It is opened before any file is written, so a missing data directory or a broken database fails without leaving files behind.
+7. Generate the run id and the artifact ids, and write the files to `artifacts/<runId>/`. If a write fails, `storage` removes the run directory it created and the request returns 500.
+8. In one transaction, insert the run, its checks and its artifact rows (`position` from 0 in submission order, name, detected type, size, SHA-256).
+9. If step 8 fails, remove `artifacts/<runId>/` and return 500. If that removal fails too, both errors are logged and the response stays 500 `internal`.
 
-A process killed between steps 3 and 4 leaves files without a run. They are harmless and v0.1 has no cleaner.
+A run without screenshots does not touch the file system: no `artifacts` directory is created.
 
-The orchestration is a function in the `app` module, outside the route file, that takes the `db` and `storage` operations as arguments. That is the seam for the storage failure test in Slice 5. The database rollback test does not use it: it forces the failure with a SQLite trigger and goes through the real `POST`.
+Safety rules for the files:
+
+1. **The app never creates `PROOFBOARD_DATA_DIR`,** not even indirectly. `artifacts` and `artifacts/<runId>` are created one level at a time with a plain `mkdir`, never recursively. An existing `artifacts` is fine; an existing `artifacts/<runId>` is an error. Otherwise a typo in the path would start an empty board in a new place and still answer 201.
+2. **Every `storage` function checks that the run and artifact ids are lowercase UUIDs** before it builds a path, for writing and for removing. An empty id or `..` would otherwise point at `artifacts` or the data directory, and removing it would remove the images of every run.
+3. **Only the directory this submission created is removed:** `artifacts/<runId>`, never `artifacts` or the data directory.
+
+A process killed between steps 7 and 8 leaves files without a run. They are harmless and v0.1 has no cleaner.
+
+The orchestration is a function in the `app` module, outside the route file, that takes the `db` and `storage` operations as arguments. That is the seam for the test of a failed removal. The rollback tests do not use it: they go through the real `POST`, one with a SQLite trigger that aborts on the second artifact row, one with an `artifacts` path that is a regular file.
 
 ### Responses
 
@@ -245,12 +266,20 @@ The 400 codes:
 | `invalid_request` | Content type, malformed multipart, missing, repeated or unknown parts |
 | `invalid_json` | The `run` part is not valid JSON |
 | `invalid_run` | The JSON breaks a run or check rule |
+| `invalid_screenshot` | A `screenshot` part breaks a screenshot rule |
 
 Error bodies never carry paths, SQL or stack traces. Those are logged on the server.
 
 ### Request body limit
 
-Because `proxy.ts` exists, Next.js buffers only part of a request body: 10 MB by default (`experimental.proxyClientMaxBodySize`). `next.config.ts` sets it to 32 MB, because a valid run can reach about 21 MB: JSON escapes a control character as 6 bytes, and 50 checks may each carry 65536 of them in `outputTail` (about 20 MB); a full `testdiff` report, sent as compact JSON, adds 1 MB. That fits in 32 MB. A longer multipart body is cut, fails to parse and returns 400 `invalid_request`. Slice 5 must raise the limit again before accepting screenshots.
+Because `proxy.ts` exists, Next.js buffers only part of a request body: 10 MB by default (`experimental.proxyClientMaxBodySize`). `next.config.ts` sets it to 256 MB, because a valid submission can reach about 231 MB:
+
+- the run alone can reach about 21 MB: JSON escapes a control character as 6 bytes, and 50 checks may each carry 65536 of them in `outputTail` (about 20 MB); a full `testdiff` report, sent as compact JSON, adds 1 MB;
+- 20 screenshots of 10 MiB add about 210 MB.
+
+A longer multipart body is cut, fails to parse and returns 400 `invalid_request`.
+
+The request is buffered and parsed in memory, so one maximum request briefly needs about 1.3 GB of memory (measured on Linux). That is acceptable for one local user; it is the reason the limit is not higher.
 
 ## 5. Other endpoints and pages
 
@@ -283,6 +312,7 @@ Looks the artifact up by id in the database and builds the file path from the st
 - A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, and the superseded label.
 - When the run has no `testdiff` report, the `findings` and `allowed` cells show "—", not 0 (R5).
 - When the stored report cannot be read in the expected shape, both cells show "?". Each of the two cases has a `title` that explains it.
+- The number of screenshots sits between "Allowed" and "Status". A run without screenshots shows 0.
 
 ### Run detail (`/runs/[id]`)
 
@@ -392,3 +422,7 @@ Confirmed in Slice 0 (2026-12-21):
 Confirmed in Slice 2 (2026-12-21):
 
 - **Build without the variable.** With `PROOFBOARD_DATA_DIR` unset, `next build` (Next.js 16.5.3) passes and lists `/api/runs` as a dynamic route, now that `db` reads the variable. The server built that way starts, and a valid `POST /api/runs` returns 500 `internal`. `storage` does not exist yet, so Slice 5 repeats the check.
+
+Confirmed in Slice 5A (2026-12-22):
+
+- **Build without the variable, with `storage`.** With `PROOFBOARD_DATA_DIR` unset, `next build` passes, now that `storage` reads the variable as well.
