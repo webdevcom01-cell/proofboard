@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDatabase, getDatabase } from "@/db/connection";
+import { SCHEMA_VERSION } from "@/db/schema";
 import {
   createTempDirectory,
   listTree,
@@ -585,6 +586,18 @@ describe("POST /api/runs: screenshot rollback (R9)", () => {
     expect(await response.text()).toBe('{"error":{"code":"internal"}}');
     expect(response.status).toBe(500);
     expect(pathExists(missing)).toBe(false);
+  });
+
+  it("opens the database before it writes any file", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    getDatabase().pragma(`user_version = ${SCHEMA_VERSION + 1}`);
+    closeDatabase();
+
+    const response = await POST(screenshotRequest(image(PNG, "a.png")));
+
+    expect(await response.text()).toBe('{"error":{"code":"internal"}}');
+    expect(response.status).toBe(500);
+    expect(listTree(dataDirectory)).not.toContain("artifacts");
   });
 });
 
