@@ -1,0 +1,129 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": ["**", "!**/*.md"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 100
+  },
+  "linter": {
+    "rules": {
+      "suspicious": {
+        "noSkippedTests": "error",
+        "noFocusedTests": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/domain/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "better-sqlite3": "Only the db module may import better-sqlite3.",
+                  "fs": "Only the storage module may import the file system.",
+                  "node:fs": "Only the storage module may import the file system.",
+                  "fs/promises": "Only the storage module may import the file system.",
+                  "node:fs/promises": "Only the storage module may import the file system."
+                },
+                "patterns": [
+                  {
+                    "group": [
+                      "**/db",
+                      "**/db/**",
+                      "**/storage",
+                      "**/storage/**",
+                      "**/app",
+                      "**/app/**"
+                    ],
+                    "message": "The domain module imports nothing from db, storage or app."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/db/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "fs": "Only the storage module may import the file system.",
+                  "node:fs": "Only the storage module may import the file system.",
+                  "fs/promises": "Only the storage module may import the file system.",
+                  "node:fs/promises": "Only the storage module may import the file system."
+                },
+                "patterns": [
+                  {
+                    "group": ["**/storage", "**/storage/**", "**/app", "**/app/**"],
+                    "message": "The db module may import only from domain."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/storage/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "better-sqlite3": "Only the db module may import better-sqlite3."
+                },
+                "patterns": [
+                  {
+                    "group": ["**/db", "**/db/**", "**/app", "**/app/**"],
+                    "message": "The storage module may import only from domain."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/app/**", "src/proxy.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "better-sqlite3": "Reach the database through the db module.",
+                  "fs": "Reach the disk through the storage module.",
+                  "node:fs": "Reach the disk through the storage module.",
+                  "fs/promises": "Reach the disk through the storage module.",
+                  "node:fs/promises": "Reach the disk through the storage module."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

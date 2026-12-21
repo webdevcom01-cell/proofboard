@@ -13,7 +13,7 @@ Chosen and verified by Buky before this design:
 - Biome >= 2.6: `noRestrictedImports` for module boundaries, `noSkippedTests: "error"`, `noFocusedTests: "error"`.
 - Vitest 5 for domain, database and handler tests.
 - Playwright for `*.spec.ts` and the project `/verify` skill.
-- `testdiff` v0.2 in this repo's CI, installed as the devDependency `"testdiff": "github:webdevcom01-cell/testdiff#v0.2.0"`.
+- `testdiff` v0.2 in this repo's CI, installed as the devDependency `"testdiff": "git+https://github.com/webdevcom01-cell/testdiff.git#v0.2.0"`.
 
 Checked against the Next.js 16.4.5 documentation on 2026-12-21:
 
@@ -346,8 +346,13 @@ Typecheck, Biome, Vitest, `next build` and `/verify` are green, and `testdiff` r
 
 ## 10. Open details
 
-No open design decisions. These checks wait for the scaffold:
+No open design decisions.
 
-- **Biome boundaries.** `biome check` accepts the `noRestrictedImports` configuration in section 2 (`options.paths` and `options.patterns` inside `overrides`) on Biome 2.6, and reports a forbidden import in each layer.
-- **Build without the variable.** `next build` passes with `PROOFBOARD_DATA_DIR` unset.
-- **testdiff from GitHub.** Installing the devDependency in section 1 puts a `testdiff` executable in `node_modules/.bin`.
+Confirmed in Slice 0 (2026-12-21):
+
+- **Biome boundaries.** Biome 2.6.11 accepts the `noRestrictedImports` configuration in section 2 (`options.paths` and `options.patterns` inside `overrides`) and reports a forbidden import in each of the four layers, for both `@/db/...` and `../db/...` specifiers.
+- **testdiff from GitHub.** Installing the devDependency in section 1 puts a working `testdiff` executable in `node_modules/.bin`.
+
+Waiting for Slice 2:
+
+- **Build without the variable.** `next build` passes with `PROOFBOARD_DATA_DIR` unset. It passed in Slice 0, but no code read the variable yet, so the check proves something only once `db` and `storage` exist.
