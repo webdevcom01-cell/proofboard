@@ -9,7 +9,7 @@ Anything marked UNVERIFIED was not checked against documentation or a running to
 Chosen and verified by Buky before this design:
 
 - Next.js >= 16.5.3 (App Router), strict TypeScript, Node 22.22.3, `@types/node` ^22.0.0.
-- SQLite through `better-sqlite3` 13.x.
+- SQLite through `better-sqlite3` 13.x. `.npmrc` sets `ignore-scripts=true`, because `npm ci` would otherwise run an implicit `node-gyp rebuild` for it, which downloads headers from nodejs.org although the package ships prebuilt binaries; a future dependency that needs its install script must be handled explicitly.
 - Biome >= 2.6: `noRestrictedImports` for module boundaries, `noSkippedTests: "error"`, `noFocusedTests: "error"`.
 - Vitest 5 for domain, database and handler tests.
 - Playwright for `*.spec.ts` and the project `/verify` skill.
@@ -43,6 +43,8 @@ The rule is configured per layer through Biome `overrides`:
 - `options.paths` restricts the packages: `better-sqlite3`, `fs`, `node:fs`, `fs/promises`, `node:fs/promises`.
 - `options.patterns` restricts the imports between modules.
 
+`src/testing` holds test-only helpers, such as the temporary data directory that the database and handler tests use. It is outside the four modules and is the one exception to the `node:fs` rule; only tests import it.
+
 Validation is hand-written and returns `Result`. No validation library.
 
 ```ts
@@ -65,11 +67,13 @@ $PROOFBOARD_DATA_DIR/
   artifacts/<runId>/<artifactId>.<ext>
 ```
 
+The data directory must already exist. The app does not create it: opening the database in a missing directory is an error.
+
 Playwright isolates everything by pointing it at one temporary directory.
 
 ### Schema
 
-One SQL file, applied at startup when `PRAGMA user_version` is behind. No migration tool. Every connection runs `PRAGMA foreign_keys = ON` when it is opened.
+One SQL string in `src/db/schema.ts` (a string, because `db` may not read files), applied when the database is first opened and `PRAGMA user_version` is behind. A `user_version` newer than the code knows is an error. No migration tool. Every connection runs `PRAGMA foreign_keys = ON` when it is opened.
 
 ```sql
 CREATE TABLE runs (
@@ -219,7 +223,19 @@ The orchestration is a function in the `app` module, outside the route file, tha
 | Not a local request | 403 | `{ "error": { "code": "forbidden" } }` |
 | Write failed | 500 | `{ "error": { "code": "internal" } }` |
 
+The 400 codes:
+
+| Code | Case |
+|---|---|
+| `invalid_request` | Content type, malformed multipart, missing, repeated or unknown parts |
+| `invalid_json` | The `run` part is not valid JSON |
+| `invalid_run` | The JSON breaks a run or check rule |
+
 Error bodies never carry paths, SQL or stack traces. Those are logged on the server.
+
+### Request body limit
+
+Because `proxy.ts` exists, Next.js buffers only part of a request body: 10 MB by default (`experimental.proxyClientMaxBodySize`). `next.config.ts` sets it to 32 MB, because a valid run can reach about 20 MB: JSON escapes a control character as 6 bytes, and 50 checks may each carry 65536 of them in `outputTail`. A longer multipart body is cut, fails to parse and returns 400 `invalid_request`. Slice 5 must raise the limit again before accepting screenshots.
 
 ## 5. Other endpoints and pages
 
@@ -353,6 +369,6 @@ Confirmed in Slice 0 (2026-12-21):
 - **Biome boundaries.** Biome 2.6.11 accepts the `noRestrictedImports` configuration in section 2 (`options.paths` and `options.patterns` inside `overrides`) and reports a forbidden import in each of the four layers, for both `@/db/...` and `../db/...` specifiers.
 - **testdiff from GitHub.** Installing the devDependency in section 1 puts a working `testdiff` executable in `node_modules/.bin`.
 
-Waiting for Slice 2:
+Confirmed in Slice 2 (2026-12-21):
 
-- **Build without the variable.** `next build` passes with `PROOFBOARD_DATA_DIR` unset. It passed in Slice 0, but no code read the variable yet, so the check proves something only once `db` and `storage` exist.
+- **Build without the variable.** With `PROOFBOARD_DATA_DIR` unset, `next build` (Next.js 16.5.3) passes and lists `/api/runs` as a dynamic route, now that `db` reads the variable. The server built that way starts, and a valid `POST /api/runs` returns 500 `internal`. `storage` does not exist yet, so Slice 5 repeats the check.
