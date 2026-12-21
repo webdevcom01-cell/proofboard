@@ -116,7 +116,8 @@ The `testdiff` report is stored raw in one column and parsed when read. It is no
 
 ### Derived values
 
-- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch` has a later `created_at`. Computed in the list query.
+- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch` is newer. Computed in the list query.
+- **Order of runs:** "newer" and "newest first" always compare `(created_at, rowid)`. `rowid` breaks the tie when two runs carry the same `created_at`, which happens when they arrive in the same millisecond (in Vitest, for example), so the order and the superseded label are deterministic.
 - **Counts in the list:** failed checks, `findings`, `allowed` and screenshots are computed when read, not stored.
 
 ## 4. Ingest: `POST /api/runs`
@@ -145,6 +146,7 @@ type CheckInput = {
   readonly name: string;
   readonly status: "passed" | "failed" | "skipped";
   readonly command: string;
+  /** When present: a finite number, >= 0. */
   readonly durationMs?: number;
   /** At most 65536 UTF-8 bytes. */
   readonly outputTail?: string;
@@ -168,7 +170,7 @@ A value over its limit is rejected with 400. Nothing is truncated on the server.
 
 ### `testdiff` validation
 
-The contract is `/Users/buda007/testdiff/docs/DESIGN.md`, section 2 "JSON report" and section 7.
+The contract is <https://github.com/webdevcom01-cell/testdiff/blob/v0.2.0/docs/DESIGN.md>, section 2 "JSON report" and section 7.
 
 ```ts
 /** What ingest requires. Everything else in the report is stored as sent. */
@@ -232,7 +234,9 @@ The note rule (R11) is one function in `domain`, used by this handler and by the
 
 The note is at most 2000 characters.
 
-Sets `status`, `decision_note` and `decided_at`, overwriting any previous decision (R10). Returns 200, 400 when the note is missing or too long or the status is not one of the two, 404 for an unknown run.
+"Non-empty" means non-empty after trimming: a note of only whitespace does not satisfy a required note.
+
+Sets `status`, `decision_note` and `decided_at`, overwriting any previous decision (R10). When the new decision is `approved`, needs no note and comes without one, `decision_note` is set to `NULL`, so the note of an earlier decision does not stay on the run. Returns 200, 400 when the note is missing or too long or the status is not one of the two, 404 for an unknown run.
 
 ### `GET /api/artifacts/[id]`
 
@@ -242,7 +246,7 @@ Looks the artifact up by id in the database and builds the file path from the st
 
 - Filters live in URL search parameters: `repo`, and `status` with the values `pending` (default), `approved`, `needs-fix`, `all`.
 - The repo filter offers the distinct `repo` values of existing runs.
-- Newest first. At most 100 rows, no pagination.
+- Newest first, by `(created_at, rowid)` (section 3). At most 100 rows, no pagination.
 - A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, and the superseded label.
 - When the run has no `testdiff` report, the `findings` and `allowed` cells show "—", not 0 (R5).
 
@@ -259,7 +263,7 @@ Looks the artifact up by id in the database and builds the file path from the st
 Three measures replace authentication. Rate limiting is left out on purpose: the only client is on the same machine.
 
 1. **Bind to loopback.** Every start script passes `-H 127.0.0.1`, because Next.js binds to `0.0.0.0` by default.
-2. **`Host` check on every request**, in `proxy.ts`, including page and image reads. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write.
+2. **`Host` check on every request**, in `proxy.ts`. The proxy covers every route, not only `/api/*`, so the check also applies to the pages and to the artifacts. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write.
 3. **`Origin` check when the header is present.** Its hostname must be `127.0.0.1` or `localhost`, again without a fixed port. A request without `Origin` passes, so `curl` and the verifier script work.
 
 A failed check returns 403.
@@ -289,7 +293,7 @@ The script looks for testdiff in `node_modules/.bin/testdiff` of the current dir
 
 Steps:
 
-1. Run each given check command; record exit code (0 is `passed`, anything else `failed`), duration and the tail of the output.
+1. Run each given check command; record exit code (0 is `passed`, anything else `failed`), duration and the tail of the output. The script itself cuts `outputTail` to at most 65536 UTF-8 bytes before sending, and never cuts inside a UTF-8 character. The server rejects a longer value and does not truncate it (section 4).
 2. If `--base <ref>` is given, run `testdiff --base <ref>`:
 
 | testdiff exit | `testdiff` field | Extra check |
@@ -297,6 +301,7 @@ Steps:
 | 0 | Parsed stdout | None |
 | 1 | Parsed stdout (it has findings) | None |
 | 2 | Omitted | A `failed` check named `testdiff` with stderr as `outputTail` |
+| 0 or 1, but stdout is not valid JSON | Omitted | Same as exit 2 |
 
    Without `--base`, testdiff is skipped and the field is omitted.
 3. Collect the images from the given screenshot directory.
