@@ -185,3 +185,20 @@ test("shows the message for an unknown repo and keeps it selected", async ({ pag
   await expect(page.getByLabel("Repo").locator("option:checked")).toHaveText("e2e-no-such-repo");
   await expect(page.getByLabel("Status")).toHaveValue("all");
 });
+
+test("keeps names of 200 characters within the page", async ({ page, request }) => {
+  await submitRun(request, {
+    repo: "r".repeat(200),
+    branch: "b".repeat(200),
+    title: "t".repeat(200),
+    shaDigit: "8",
+  });
+
+  await page.goto("/");
+
+  await expect(page.getByRole("cell", { name: "t".repeat(200) })).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(0);
+});

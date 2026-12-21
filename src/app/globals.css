@@ -13,6 +13,7 @@ body {
 }
 
 .filters select {
+  max-width: 20rem;
   margin-right: 1rem;
 }
 
@@ -27,6 +28,15 @@ td {
   border-bottom: 1px solid #ccc;
   text-align: left;
   vertical-align: top;
+}
+
+td {
+  overflow-wrap: anywhere;
+}
+
+td code,
+.superseded {
+  white-space: nowrap;
 }
 
 .count {
