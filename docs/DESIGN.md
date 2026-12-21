@@ -235,7 +235,7 @@ Error bodies never carry paths, SQL or stack traces. Those are logged on the ser
 
 ### Request body limit
 
-Because `proxy.ts` exists, Next.js buffers at most 10 MB of a request body by default (`experimental.proxyClientMaxBodySize`). A longer multipart body is cut, fails to parse and returns 400 `invalid_request`. Slice 5 must raise the limit before accepting screenshots.
+Because `proxy.ts` exists, Next.js buffers only part of a request body: 10 MB by default (`experimental.proxyClientMaxBodySize`). `next.config.ts` sets it to 32 MB, because a valid run can reach about 20 MB: JSON escapes a control character as 6 bytes, and 50 checks may each carry 65536 of them in `outputTail`. A longer multipart body is cut, fails to parse and returns 400 `invalid_request`. Slice 5 must raise the limit again before accepting screenshots.
 
 ## 5. Other endpoints and pages
 
