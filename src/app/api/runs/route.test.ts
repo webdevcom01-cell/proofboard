@@ -7,6 +7,7 @@ const { POST } = routeModule;
 
 const URL = "http://127.0.0.1:3000/api/runs";
 const COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567";
+const OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
@@ -23,6 +24,16 @@ function validRun(): Record<string, unknown> {
       { name: "test", status: "passed", command: "npm test", durationMs: 1200, outputTail: "ok" },
       { name: "lint", status: "failed", command: "npm run lint" },
     ],
+  };
+}
+
+function validReport(): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    head: { commit: COMMIT_SHA.toUpperCase() },
+    findings: [{ kind: "literal-changed", path: "a.test.ts", line: 3 }],
+    allowed: [],
+    future: "kept",
   };
 }
 
@@ -117,6 +128,15 @@ describe("POST /api/runs: created", () => {
       },
     ]);
     expect(new Set([id, ...checks.map((check) => check.id)]).size).toBe(3);
+  });
+
+  it("answers 201 for a run with a testdiff report and stores it as compact JSON", async () => {
+    const response = await POST(runRequest({ ...validRun(), testdiff: validReport() }));
+
+    expect(response.status).toBe(201);
+    expect(rows("runs")).toEqual([
+      expect.objectContaining({ testdiff: JSON.stringify(validReport()) }),
+    ]);
   });
 
   it("accepts the run part sent as a file", async () => {
@@ -257,12 +277,24 @@ describe("POST /api/runs: invalid_run", () => {
     );
   });
 
-  it("rejects a run with testdiff", async () => {
-    await expectRejected(
-      runRequest({ ...validRun(), testdiff: { schemaVersion: 1 } }),
-      "invalid_run",
-      "testdiff: is not supported yet; remove the field",
-    );
+  it.each([
+    [
+      "for another commit",
+      { ...validReport(), head: { commit: OTHER_SHA } },
+      `testdiff.head.commit: must equal commitSha ${COMMIT_SHA}, got ${OTHER_SHA}`,
+    ],
+    [
+      "without allowed",
+      { schemaVersion: 1, head: { commit: COMMIT_SHA }, findings: [] },
+      "testdiff.allowed: must be an array",
+    ],
+    [
+      "with schemaVersion 2",
+      { ...validReport(), schemaVersion: 2 },
+      "testdiff.schemaVersion: must be the number 1",
+    ],
+  ])("rejects a testdiff report %s", async (_case, testdiff, message) => {
+    await expectRejected(runRequest({ ...validRun(), testdiff }), "invalid_run", message);
   });
 });
 

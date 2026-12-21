@@ -17,6 +17,8 @@ type SeedRun = {
   readonly branch?: string;
   readonly status?: RunStatus;
   readonly checks?: readonly CheckStatus[];
+  /** Compact report JSON, as ingest stores it. */
+  readonly testdiff?: string;
 };
 
 let dataDirectory: string;
@@ -44,6 +46,7 @@ function seed(...runs: readonly SeedRun[]): void {
         status,
         command: "npm test",
       })),
+      testdiff: run.testdiff,
     });
     if (run.status !== undefined && run.status !== "pending") {
       decide.run(run.status, createdAt(run.minute), run.id);
@@ -88,6 +91,7 @@ describe("listRuns: rows", () => {
         title: "Title of run-1",
         status: "pending",
         failedChecks: 1,
+        testdiff: { kind: "not-submitted" },
         superseded: false,
       },
     ]);
@@ -106,6 +110,63 @@ describe("listRuns: rows", () => {
       ["three", 3],
       ["one", 1],
       ["none", 0],
+    ]);
+  });
+});
+
+describe("listRuns: testdiff (R5)", () => {
+  function report(findings: readonly unknown[], allowed: readonly unknown[]): string {
+    return JSON.stringify({ schemaVersion: 1, head: { commit: COMMIT_SHA }, findings, allowed });
+  }
+
+  function storedTestdiff(id: string): unknown {
+    return database.prepare("SELECT testdiff FROM runs WHERE id = ?").pluck().get(id);
+  }
+
+  it("stores the report text unchanged and NULL without a report", () => {
+    const text = report([{ kind: "test-deleted", note: "é €" }], []);
+    seed({ id: "with", minute: 0, testdiff: text }, { id: "without", minute: 1, branch: "b" });
+
+    expect(storedTestdiff("with")).toBe(text);
+    expect(storedTestdiff("without")).toBeNull();
+  });
+
+  it("keeps not submitted distinct from 0 findings", () => {
+    seed(
+      { id: "empty", minute: 0, branch: "a", testdiff: report([], []) },
+      { id: "none", minute: 1, branch: "b" },
+      { id: "some", minute: 2, branch: "c", testdiff: report([{}, {}], [{}]) },
+    );
+
+    expect(listRuns(database, ALL).map((run) => [run.id, run.testdiff])).toEqual([
+      ["some", { kind: "reported", findings: 2, allowed: 1 }],
+      ["none", { kind: "not-submitted" }],
+      ["empty", { kind: "reported", findings: 0, allowed: 0 }],
+    ]);
+  });
+
+  it("counts a stored report with 3000 nesting levels", () => {
+    const deep = `${"[".repeat(3000)}${"]".repeat(3000)}`;
+    const text = report([], []).replace('"findings":[]', `"findings":[${deep},{}]`);
+    seed({ id: "deep", minute: 0, testdiff: text });
+
+    expect(listRuns(database, ALL)[0]?.testdiff).toEqual({
+      kind: "reported",
+      findings: 2,
+      allowed: 0,
+    });
+  });
+
+  it("marks an unreadable report without breaking the other rows", () => {
+    seed(
+      { id: "broken", minute: 0, branch: "a", testdiff: report([], []) },
+      { id: "fine", minute: 1, branch: "b", testdiff: report([{}], []) },
+    );
+    database.prepare("UPDATE runs SET testdiff = ? WHERE id = ?").run("{not json", "broken");
+
+    expect(listRuns(database, ALL).map((run) => [run.id, run.testdiff])).toEqual([
+      ["fine", { kind: "reported", findings: 1, allowed: 0 }],
+      ["broken", { kind: "unreadable" }],
     ]);
   });
 });
