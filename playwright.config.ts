@@ -1,21 +1,34 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { E2E_DATA_DIRECTORY_VARIABLE } from "./e2e/data-directory";
 
 const PORT = 3211;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
-// Playwright loads this file again in each worker. Only the first load creates
-// the directory; the workers inherit the variable, so the run has exactly one,
-// which `globalTeardown` removes.
-process.env[E2E_DATA_DIRECTORY_VARIABLE] ??= mkdtempSync(path.join(tmpdir(), "proofboard-e2e-"));
-const dataDirectory = process.env[E2E_DATA_DIRECTORY_VARIABLE];
+const E2E_DATA_DIRECTORY_VARIABLE = "PROOFBOARD_E2E_DATA_DIR";
+
+/**
+ * Playwright loads this file again in each worker. Only the first load creates
+ * the directory, and that process removes it when it exits, which also covers
+ * `--list` and a busy port. A worker inherits the variable and must leave the
+ * directory alone.
+ */
+function ensureDataDirectory(): string {
+  const inherited = process.env[E2E_DATA_DIRECTORY_VARIABLE];
+  if (inherited !== undefined) {
+    return inherited;
+  }
+  const created = mkdtempSync(path.join(tmpdir(), "proofboard-e2e-"));
+  process.env[E2E_DATA_DIRECTORY_VARIABLE] = created;
+  process.once("exit", () => rmSync(created, { recursive: true, force: true }));
+  return created;
+}
+
+const dataDirectory = ensureDataDirectory();
 
 export default defineConfig({
   testDir: "./e2e",
-  globalTeardown: "./e2e/global-teardown.ts",
   // The tests share one database, so they run one after another.
   workers: 1,
   fullyParallel: false,
