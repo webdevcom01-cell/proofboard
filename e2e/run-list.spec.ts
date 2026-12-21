@@ -202,3 +202,22 @@ test("keeps names of 200 characters within the page", async ({ page, request }) 
   );
   expect(overflow).toBe(0);
 });
+
+test("shows the filters of the listed runs after going back", async ({ page, request }) => {
+  await submitRun(request, { repo: "e2e-back", branch: "main", title: "Back run", shaDigit: "9" });
+  const repo = page.getByLabel("Repo");
+  const status = page.getByLabel("Status");
+
+  await page.goto("/");
+  await repo.selectOption("e2e-back");
+  await status.selectOption("all");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/[?&]repo=e2e-back(&|$)/);
+  await expect(status).toHaveValue("all");
+
+  await page.goBack();
+
+  await expect(page).not.toHaveURL(/repo=/);
+  await expect(repo).toHaveValue("");
+  await expect(status).toHaveValue("pending");
+});

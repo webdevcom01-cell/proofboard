@@ -32,7 +32,9 @@ function FilterForm({
   const repoOptions =
     filter.repo === undefined || repos.includes(filter.repo) ? repos : [...repos, filter.repo];
   return (
-    <form method="get" action="/" className="filters">
+    // Without autoComplete="off" the browser restores the old select values on
+    // Back, so the form could name one repo above a list of all repos.
+    <form method="get" action="/" className="filters" autoComplete="off">
       <label htmlFor="repo">Repo</label>
       <select id="repo" name="repo" defaultValue={filter.repo ?? ""}>
         <option value="">All repos</option>
