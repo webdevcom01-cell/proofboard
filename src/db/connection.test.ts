@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTempDirectory, pathExists, removeTempDirectory } from "@/testing/temp-dir";
 import { closeDatabase, type DatabaseConnection, getDatabase, openDatabase } from "./connection";
-import { insertRun, type NewRun } from "./runs";
+import { insertRun, type NewArtifact, type NewRun } from "./runs";
 import { SCHEMA_VERSION } from "./schema";
 
 const DATA_DIRECTORY_VARIABLE = "PROOFBOARD_DATA_DIR";
@@ -38,6 +38,17 @@ function sampleRun(id: string): NewRun {
       { id: `${id}-check-0`, name: "test", status: "passed", command: "npm test" },
       { id: `${id}-check-1`, name: "lint", status: "failed", command: "npm run lint" },
     ],
+    artifacts: [],
+  };
+}
+
+function sampleArtifact(id: string, originalName: string): NewArtifact {
+  return {
+    id,
+    originalName,
+    mimeType: "image/png",
+    sizeBytes: 3,
+    sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   };
 }
 
@@ -184,6 +195,65 @@ describe("insertRun", () => {
         output_tail: "1 error",
       },
     ]);
+  });
+
+  it("stores the artifact rows with positions in submission order", () => {
+    const database = open();
+    const run: NewRun = {
+      ...sampleRun("run-1"),
+      artifacts: [
+        sampleArtifact("z", "second.png"),
+        {
+          id: "a",
+          originalName: " ../shot 2.webp ",
+          mimeType: "image/webp",
+          sizeBytes: 10485760,
+          sha256: "0".repeat(64),
+        },
+      ],
+    };
+
+    insertRun(database, run);
+
+    expect(database.prepare("SELECT * FROM artifacts ORDER BY position").all()).toEqual([
+      {
+        id: "z",
+        run_id: "run-1",
+        position: 0,
+        original_name: "second.png",
+        mime_type: "image/png",
+        size_bytes: 3,
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      },
+      {
+        id: "a",
+        run_id: "run-1",
+        position: 1,
+        original_name: " ../shot 2.webp ",
+        mime_type: "image/webp",
+        size_bytes: 10485760,
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+      },
+    ]);
+  });
+
+  it("leaves no run, check or artifact when an artifact row fails (R9)", () => {
+    const database = open();
+    // ABORT undoes only the failing statement, so a missing transaction would
+    // leave the run, its checks and the first artifact behind.
+    database.exec(
+      `CREATE TRIGGER fail_second_artifact BEFORE INSERT ON artifacts WHEN NEW.position = 1
+       BEGIN SELECT RAISE(ABORT, 'forced failure'); END`,
+    );
+    const run: NewRun = {
+      ...sampleRun("run-1"),
+      artifacts: [sampleArtifact("first", "a.png"), sampleArtifact("second", "b.png")],
+    };
+
+    expect(() => insertRun(database, run)).toThrow("forced failure");
+    expect(database.prepare("SELECT count(*) FROM runs").pluck().get()).toBe(0);
+    expect(database.prepare("SELECT count(*) FROM checks").pluck().get()).toBe(0);
+    expect(database.prepare("SELECT count(*) FROM artifacts").pluck().get()).toBe(0);
   });
 
   it("stores text that looks like SQL as plain data", () => {

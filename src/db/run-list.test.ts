@@ -47,6 +47,7 @@ function seed(...runs: readonly SeedRun[]): void {
         command: "npm test",
       })),
       testdiff: run.testdiff,
+      artifacts: [],
     });
     if (run.status !== undefined && run.status !== "pending") {
       decide.run(run.status, createdAt(run.minute), run.id);

@@ -13,6 +13,7 @@ export function ingestRun(input: RunInput, insertRun: (run: NewRun) => void): { 
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     checks: input.checks.map((check) => ({ ...check, id: crypto.randomUUID() })),
+    artifacts: [],
   };
   insertRun(run);
   return { id: run.id };
