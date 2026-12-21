@@ -8,6 +8,7 @@
   "files": {
     "includes": ["**", "!**/*.md"]
   },
+  "plugins": ["./biome/no-testing-imports.grit"],
   "formatter": {
     "indentStyle": "space",
     "lineWidth": 100
