@@ -263,7 +263,7 @@ Looks the artifact up by id in the database and builds the file path from the st
 Three measures replace authentication. Rate limiting is left out on purpose: the only client is on the same machine.
 
 1. **Bind to loopback.** Every start script passes `-H 127.0.0.1`, because Next.js binds to `0.0.0.0` by default.
-2. **`Host` check on every request**, in `proxy.ts`. The proxy covers every route, not only `/api/*`, so the check also applies to the pages and to the artifacts. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write.
+2. **`Host` check on every request**, in `proxy.ts`. The proxy covers every route, not only `/api/*`, so the check also applies to the pages and to the artifacts. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write. Next.js answers its own path normalization redirects (308, for example `/runs/` to `/runs`) before the proxy runs. They carry no data, and the redirect target is still checked.
 3. **`Origin` check when the header is present.** Its hostname must be `127.0.0.1` or `localhost`, again without a fixed port. A request without `Origin` passes, so `curl` and the verifier script work.
 
 A failed check returns 403.

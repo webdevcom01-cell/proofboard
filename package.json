@@ -2,6 +2,7 @@
   "name": "proofboard",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "engines": {
     "node": "^22.22.3"
   },
@@ -11,7 +12,7 @@
     "start": "next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "lint": "biome check --error-on-warnings",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "dependencies": {
     "next": "16.5.3",
