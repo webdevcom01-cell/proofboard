@@ -8,6 +8,7 @@ import {
   STATUS_FILTERS,
   type StatusFilter,
 } from "@/domain/run-filter";
+import type { TestdiffSummary } from "@/domain/testdiff-report";
 
 export const dynamic = "force-dynamic";
 
@@ -57,6 +58,33 @@ function FilterForm({
   );
 }
 
+const NOT_SUBMITTED_TITLE = "No testdiff report was submitted with this run";
+const UNREADABLE_TITLE = "The stored testdiff report cannot be read";
+
+/** R5: a missing report is "—", never 0. Only findings use the failed style. */
+function TestdiffCells({ testdiff }: { readonly testdiff: TestdiffSummary }): JSX.Element {
+  if (testdiff.kind !== "reported") {
+    const [text, title] =
+      testdiff.kind === "not-submitted" ? ["—", NOT_SUBMITTED_TITLE] : ["?", UNREADABLE_TITLE];
+    return (
+      <>
+        <td className="count" title={title}>
+          {text}
+        </td>
+        <td className="count" title={title}>
+          {text}
+        </td>
+      </>
+    );
+  }
+  return (
+    <>
+      <td className={testdiff.findings > 0 ? "count failed" : "count"}>{testdiff.findings}</td>
+      <td className="count">{testdiff.allowed}</td>
+    </>
+  );
+}
+
 function RunRow({ run }: { readonly run: RunListItem }): JSX.Element {
   return (
     <tr>
@@ -67,6 +95,7 @@ function RunRow({ run }: { readonly run: RunListItem }): JSX.Element {
       </td>
       <td>{run.title}</td>
       <td className={run.failedChecks > 0 ? "count failed" : "count"}>{run.failedChecks}</td>
+      <TestdiffCells testdiff={run.testdiff} />
       <td>
         {run.status}
         {/* R3: a label next to the status, not a fourth status. */}
@@ -91,6 +120,8 @@ function RunTable({ runs }: { readonly runs: readonly RunListItem[] }): JSX.Elem
           <th scope="col">SHA</th>
           <th scope="col">Title</th>
           <th scope="col">Failed checks</th>
+          <th scope="col">Findings</th>
+          <th scope="col">Allowed</th>
           <th scope="col">Status</th>
         </tr>
       </thead>

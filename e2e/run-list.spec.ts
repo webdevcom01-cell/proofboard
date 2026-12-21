@@ -9,20 +9,30 @@ type Submission = {
   /** One hexadecimal digit, repeated into a full commit SHA. */
   readonly shaDigit: string;
   readonly checks?: readonly ("passed" | "failed" | "skipped")[];
+  readonly testdiff?: {
+    readonly findings: readonly unknown[];
+    readonly allowed: readonly unknown[];
+  };
 };
 
 /** Data reaches the board only through the real ingest endpoint. */
 async function submitRun(request: APIRequestContext, submission: Submission): Promise<void> {
+  const commitSha = submission.shaDigit.repeat(40);
   const run = {
     repo: submission.repo,
     branch: submission.branch,
-    commitSha: submission.shaDigit.repeat(40),
+    commitSha,
     title: submission.title,
     checks: (submission.checks ?? ["passed"]).map((status, index) => ({
       name: `check ${index}`,
       status,
       command: "npm test",
     })),
+    testdiff: submission.testdiff && {
+      schemaVersion: 1,
+      head: { commit: commitSha },
+      ...submission.testdiff,
+    },
   };
   const response = await request.post("/api/runs", { multipart: { run: JSON.stringify(run) } });
   expect(response.status()).toBe(201);
@@ -32,6 +42,7 @@ function runRows(page: Page): Locator {
   return page.locator("tbody tr");
 }
 
+// testdiff-allow: the list gained the Findings and Allowed columns
 test("lists runs submitted after the build, newest first", async ({ page, request }) => {
   await submitRun(request, {
     repo: "e2e-order",
@@ -54,6 +65,8 @@ test("lists runs submitted after the build, newest first", async ({ page, reques
     "SHA",
     "Title",
     "Failed checks",
+    "Findings",
+    "Allowed",
     "Status",
   ]);
   await expect(runRows(page).nth(0).getByRole("cell")).toHaveText([
@@ -62,6 +75,8 @@ test("lists runs submitted after the build, newest first", async ({ page, reques
     "bbbbbbb",
     "Second run",
     "0",
+    "—",
+    "—",
     "pending",
   ]);
   await expect(runRows(page).nth(1).getByRole("cell")).toHaveText([
@@ -70,6 +85,8 @@ test("lists runs submitted after the build, newest first", async ({ page, reques
     "aaaaaaa",
     "First run",
     "0",
+    "—",
+    "—",
     "pending",
   ]);
 });
@@ -88,10 +105,10 @@ test("labels the older pending run of a branch as superseded, not the newest", a
   const newest = runRows(page).nth(0);
   const older = runRows(page).nth(1);
   await expect(newest.getByRole("cell").nth(3)).toHaveText("Second attempt");
-  await expect(newest.getByRole("cell").nth(5)).toHaveText("pending");
+  await expect(newest.getByRole("cell").nth(7)).toHaveText("pending");
   await expect(newest.getByText("superseded", { exact: true })).toHaveCount(0);
   await expect(older.getByRole("cell").nth(3)).toHaveText("First attempt");
-  await expect(older.getByRole("cell").nth(5)).toHaveText("pending superseded");
+  await expect(older.getByRole("cell").nth(7)).toHaveText("pending superseded");
   await expect(older.getByText("superseded", { exact: true })).toBeVisible();
 });
 
@@ -116,6 +133,51 @@ test("counts the failed checks of each run", async ({ page, request }) => {
   await expect(runRows(page)).toHaveCount(2);
   await expect(runRows(page).nth(0).getByRole("cell")).toContainText(["Two red", "2"]);
   await expect(runRows(page).nth(1).getByRole("cell")).toContainText(["All green", "0"]);
+});
+
+test("shows testdiff counts, and a dash when no report was submitted", async ({
+  page,
+  request,
+}) => {
+  const branch = { repo: "e2e-testdiff", title: "Run" };
+  await submitRun(request, { ...branch, branch: "feat/none", shaDigit: "c" });
+  await submitRun(request, {
+    ...branch,
+    branch: "feat/empty",
+    shaDigit: "d",
+    testdiff: { findings: [], allowed: [] },
+  });
+  await submitRun(request, {
+    ...branch,
+    branch: "feat/some",
+    shaDigit: "e",
+    testdiff: {
+      findings: [{ kind: "test-deleted" }, { kind: "literal-changed" }],
+      allowed: [{ finding: { kind: "file-deleted" }, reason: "moved" }],
+    },
+  });
+
+  await page.goto("/?repo=e2e-testdiff");
+
+  await expect(runRows(page)).toHaveCount(3);
+  const some = runRows(page).nth(0).getByRole("cell");
+  const empty = runRows(page).nth(1).getByRole("cell");
+  const none = runRows(page).nth(2).getByRole("cell");
+  await expect(some.nth(1)).toHaveText("feat/some");
+  await expect(some.nth(5)).toHaveText("2");
+  await expect(some.nth(5)).toHaveClass(/\bfailed\b/);
+  await expect(some.nth(6)).toHaveText("1");
+  await expect(some.nth(6)).not.toHaveClass(/\bfailed\b/);
+  await expect(empty.nth(1)).toHaveText("feat/empty");
+  await expect(empty.nth(5)).toHaveText("0");
+  await expect(empty.nth(6)).toHaveText("0");
+  await expect(none.nth(1)).toHaveText("feat/none");
+  await expect(none.nth(5)).toHaveText("—");
+  await expect(none.nth(6)).toHaveText("—");
+  await expect(none.nth(5)).toHaveAttribute(
+    "title",
+    "No testdiff report was submitted with this run",
+  );
 });
 
 test("filters by repo and status and keeps both selected", async ({ page, request }) => {
