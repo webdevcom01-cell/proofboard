@@ -19,6 +19,7 @@ type SeedRun = {
   readonly checks?: readonly CheckStatus[];
   /** Compact report JSON, as ingest stores it. */
   readonly testdiff?: string;
+  readonly screenshots?: number;
 };
 
 let dataDirectory: string;
@@ -47,7 +48,13 @@ function seed(...runs: readonly SeedRun[]): void {
         command: "npm test",
       })),
       testdiff: run.testdiff,
-      artifacts: [],
+      artifacts: Array.from({ length: run.screenshots ?? 0 }, (_, position) => ({
+        id: `${run.id}-artifact-${position}`,
+        originalName: `${position}.png`,
+        mimeType: "image/png",
+        sizeBytes: 8,
+        sha256: "0".repeat(64),
+      })),
     });
     if (run.status !== undefined && run.status !== "pending") {
       decide.run(run.status, createdAt(run.minute), run.id);
@@ -93,6 +100,7 @@ describe("listRuns: rows", () => {
         status: "pending",
         failedChecks: 1,
         testdiff: { kind: "not-submitted" },
+        screenshots: 0,
         superseded: false,
       },
     ]);
@@ -110,6 +118,22 @@ describe("listRuns: rows", () => {
     expect(counts).toEqual([
       ["three", 3],
       ["one", 1],
+      ["none", 0],
+    ]);
+  });
+});
+
+describe("listRuns: screenshots", () => {
+  it("counts the screenshots of each run, including 0", () => {
+    seed(
+      { id: "none", minute: 0, branch: "a" },
+      { id: "two", minute: 1, branch: "b", screenshots: 2 },
+      { id: "twenty", minute: 2, branch: "c", screenshots: 20 },
+    );
+
+    expect(listRuns(database, ALL).map((run) => [run.id, run.screenshots])).toEqual([
+      ["twenty", 20],
+      ["two", 2],
       ["none", 0],
     ]);
   });

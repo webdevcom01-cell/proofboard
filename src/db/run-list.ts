@@ -12,6 +12,7 @@ export type RunListItem = {
   readonly failedChecks: number;
   /** R5: "not submitted" is its own kind, never 0 findings. */
   readonly testdiff: TestdiffSummary;
+  readonly screenshots: number;
   /** R3: derived here, never stored. */
   readonly superseded: boolean;
 };
@@ -35,6 +36,7 @@ SELECT
   (SELECT count(*) FROM checks
     WHERE checks.run_id = run.id AND checks.status = 'failed') AS failedChecks,
   run.testdiff,
+  (SELECT count(*) FROM artifacts WHERE artifacts.run_id = run.id) AS screenshots,
   run.status = 'pending' AND EXISTS (
     SELECT 1 FROM runs AS newer
     WHERE newer.repo = run.repo
