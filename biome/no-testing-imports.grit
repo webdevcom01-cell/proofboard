@@ -1,0 +1,10 @@
+language js
+
+or {
+  JsModuleSource() as $source,
+  `import($source)`
+} where {
+  $filename <: not r".*\.test\.tsx?",
+  $source <: r"[\"'](?:.*/)?testing(?:/.*)?[\"']",
+  register_diagnostic(span=$source, message="src/testing is for tests only. Production code must not import it.", severity="error")
+}

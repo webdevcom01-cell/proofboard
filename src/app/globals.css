@@ -1,0 +1,58 @@
+body {
+  margin: 2rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.filters select {
+  max-width: 20rem;
+  margin-right: 1rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid #ccc;
+  text-align: left;
+  vertical-align: top;
+}
+
+td {
+  overflow-wrap: anywhere;
+}
+
+td code,
+.superseded {
+  white-space: nowrap;
+}
+
+.count {
+  text-align: right;
+}
+
+.failed {
+  color: #b00020;
+  font-weight: 600;
+}
+
+.superseded {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  border: 1px solid #888;
+  border-radius: 0.25rem;
+  color: #555;
+  font-size: 0.85em;
+}

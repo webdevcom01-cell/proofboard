@@ -8,7 +8,7 @@ export type CheckInput = {
   readonly name: string;
   readonly status: CheckStatus;
   readonly command: string;
-  /** When present: a finite number, >= 0. */
+  /** When present: whole milliseconds, a safe integer >= 0. */
   readonly durationMs?: number;
   /** At most 65536 UTF-8 bytes. */
   readonly outputTail?: string;
@@ -108,8 +108,10 @@ function parseDurationMs(value: unknown, path: string): Parsed<number | undefine
   if (value === undefined) {
     return succeed(undefined);
   }
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    return fail(`${path}: must be a finite number, 0 or greater, when present`);
+  // The column is INTEGER, so a fraction or a value past the safe range would
+  // not be stored as sent.
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    return fail(`${path}: must be a whole number of milliseconds, 0 or greater, when present`);
   }
   return succeed(value);
 }

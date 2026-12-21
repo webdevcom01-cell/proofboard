@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { JSX, ReactNode } from "react";
+import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Proof Board",
