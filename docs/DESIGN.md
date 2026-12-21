@@ -1,0 +1,348 @@
+# Proof Board: design
+
+Decided on 2026-12-21. The product rules (R1-R13) are in INTENT.md; this document says how v0.1 implements them.
+
+Anything marked UNVERIFIED was not checked against documentation or a running tool when this was written and must be checked before the code that depends on it.
+
+## 1. Stack
+
+Chosen and verified by Buky before this design:
+
+- Next.js >= 16.5.3 (App Router), strict TypeScript, Node 22.22.3, `@types/node` ^22.0.0.
+- SQLite through `better-sqlite3` 13.x.
+- Biome >= 2.6: `noRestrictedImports` for module boundaries, `noSkippedTests: "error"`, `noFocusedTests: "error"`.
+- Vitest 5 for domain, database and handler tests.
+- Playwright for `*.spec.ts` and the project `/verify` skill.
+- `testdiff` v0.2 in this repo's CI, installed as the devDependency `"testdiff": "github:webdevcom01-cell/testdiff#v0.2.0"`.
+
+Checked against the Next.js 16.4.5 documentation on 2026-12-21:
+
+- `proxy.ts` replaces the deprecated `middleware.ts`. It sits next to `app` (project root or `src`), exports a function named `proxy`, takes a `config.matcher`, and can return a `Response` to end the request. One proxy file per project.
+- `next dev` and `next start` bind to `0.0.0.0` by default. `-H <hostname>` and `-p <port>` change that.
+- `cacheComponents` is a top-level option in `next.config.ts`.
+
+### Cache Components
+
+`cacheComponents: false`. This is a local app that always reads fresh data from SQLite, so nothing is cached or prerendered from the database.
+
+Both pages export `export const dynamic = "force-dynamic"`, so they render on every request. Checked against the Next.js 16.4.5 documentation on 2026-12-21: this route segment config is supported without Cache Components, and a route that exports it errors once `cacheComponents` is enabled, so the two settings go together. The production build in `/verify` proves it: a run submitted after the build must appear in the list.
+
+## 2. Modules and boundaries
+
+| Module | Holds | May import |
+|---|---|---|
+| `domain` | Types, input validation, the note rule, superseded, image type detection, the local-request check. No I/O | Nothing from the other three |
+| `db` | Schema, queries. The only module that imports `better-sqlite3` | `domain` |
+| `storage` | Artifact files. The only module that imports `node:fs` | `domain` |
+| `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
+
+`style.noRestrictedImports` enforces: `better-sqlite3` only in `db`, the file system modules only in `storage`, and `domain` imports none of the others. Pages and route handlers reach the database and the disk only through `db` and `storage`.
+
+The rule is configured per layer through Biome `overrides`:
+
+- `options.paths` restricts the packages: `better-sqlite3`, `fs`, `node:fs`, `fs/promises`, `node:fs/promises`.
+- `options.patterns` restricts the imports between modules.
+
+Validation is hand-written and returns `Result`. No validation library.
+
+```ts
+type Result<T, E> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: E };
+```
+
+## 3. Data
+
+### Data directory
+
+One required environment variable, `PROOFBOARD_DATA_DIR`. There is no default: without it the app does not serve data.
+
+It is validated when the database or the storage is opened, never when a module is imported. `next build` imports the modules, so a check at import time would make the build require the variable.
+
+```text
+$PROOFBOARD_DATA_DIR/
+  proofboard.db
+  artifacts/<runId>/<artifactId>.<ext>
+```
+
+Playwright isolates everything by pointing it at one temporary directory.
+
+### Schema
+
+One SQL file, applied at startup when `PRAGMA user_version` is behind. No migration tool. Every connection runs `PRAGMA foreign_keys = ON` when it is opened.
+
+```sql
+CREATE TABLE runs (
+  id            TEXT PRIMARY KEY,          -- crypto.randomUUID()
+  repo          TEXT NOT NULL,
+  branch        TEXT NOT NULL,
+  commit_sha    TEXT NOT NULL,             -- 40 lowercase hex
+  title         TEXT NOT NULL,
+  pr_url        TEXT,
+  testdiff      TEXT,                      -- raw report JSON, NULL when not submitted
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'needs-fix')),
+  decision_note TEXT,
+  decided_at    TEXT,
+  created_at    TEXT NOT NULL              -- ISO 8601 UTC
+);
+
+CREATE TABLE checks (
+  id          TEXT PRIMARY KEY,
+  run_id      TEXT NOT NULL REFERENCES runs(id),
+  position    INTEGER NOT NULL,            -- order in the submission
+  name        TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'skipped')),
+  command     TEXT NOT NULL,
+  duration_ms INTEGER,
+  output_tail TEXT
+);
+
+CREATE TABLE artifacts (
+  id            TEXT PRIMARY KEY,
+  run_id        TEXT NOT NULL REFERENCES runs(id),
+  position      INTEGER NOT NULL,
+  original_name TEXT NOT NULL,
+  mime_type     TEXT NOT NULL,             -- detected from content
+  size_bytes    INTEGER NOT NULL,
+  sha256        TEXT NOT NULL
+);
+
+CREATE INDEX runs_repo_branch_created ON runs (repo, branch, created_at);
+CREATE INDEX runs_status_created ON runs (status, created_at);
+```
+
+The `testdiff` report is stored raw in one column and parsed when read. It is not normalised into tables.
+
+### Derived values
+
+- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch` has a later `created_at`. Computed in the list query.
+- **Counts in the list:** failed checks, `findings`, `allowed` and screenshots are computed when read, not stored.
+
+## 4. Ingest: `POST /api/runs`
+
+One `multipart/form-data` request:
+
+| Part | Count | Content |
+|---|---|---|
+| `run` | exactly 1 | JSON, the `RunInput` below |
+| `screenshot` | 0 to 20 | Image file, at most 10 MB each |
+
+```ts
+type RunInput = {
+  readonly repo: string;
+  readonly branch: string;
+  /** Lowercased, then must match ^[0-9a-f]{40}$. */
+  readonly commitSha: string;
+  readonly title: string;
+  readonly prUrl?: string;
+  /** At least one. */
+  readonly checks: readonly CheckInput[];
+  readonly testdiff?: TestdiffReport;
+};
+
+type CheckInput = {
+  readonly name: string;
+  readonly status: "passed" | "failed" | "skipped";
+  readonly command: string;
+  readonly durationMs?: number;
+  /** At most 65536 UTF-8 bytes. */
+  readonly outputTail?: string;
+};
+```
+
+`repo`, `branch`, `title`, `name` and `command` must be non-empty after trimming.
+
+Limits:
+
+| Field | Limit |
+|---|---|
+| `repo`, `branch`, `title`, check `name` | 200 characters each |
+| `prUrl` | 500 characters, and it must start with `http://` or `https://` |
+| Check `command` | 2000 characters |
+| `checks` | 1 to 50 per run |
+| `outputTail` | 65536 bytes as UTF-8, measured with `Buffer.byteLength` |
+| Decision `note` (section 5) | 2000 characters |
+
+A value over its limit is rejected with 400. Nothing is truncated on the server.
+
+### `testdiff` validation
+
+The contract is `/Users/buda007/testdiff/docs/DESIGN.md`, section 2 "JSON report" and section 7.
+
+```ts
+/** What ingest requires. Everything else in the report is stored as sent. */
+type TestdiffReport = {
+  readonly schemaVersion: 1;
+  readonly head: { readonly commit: string };
+  readonly findings: readonly unknown[];
+  readonly allowed: readonly unknown[];
+};
+```
+
+- `schemaVersion` must be `1`, and `findings` and `allowed` must be arrays. A report without `allowed` (testdiff v0.1) is rejected.
+- `head.commit` is lowercased, must match `^[0-9a-f]{40}$`, and must equal the lowercased `commitSha` (R6).
+- Unknown fields and unknown finding kinds are accepted, as the testdiff contract requires of consumers.
+
+### Screenshot validation
+
+The type comes from the file's first bytes, never from the declared `Content-Type`:
+
+| Type | Signature |
+|---|---|
+| PNG | `89 50 4E 47 0D 0A 1A 0A` |
+| JPEG | `FF D8 FF` |
+| WebP | `RIFF` at offset 0 and `WEBP` at offset 8 |
+
+Anything else is rejected. The detected type decides the stored `mime_type` and the file extension.
+
+### Order of work and rollback (R9)
+
+1. Parse and validate the `run` part and every screenshot in memory. Any failure returns 400 and nothing has been written.
+2. Generate the run id and the artifact ids.
+3. Write the files to `artifacts/<runId>/`.
+4. In one transaction, insert the run, its checks and its artifact rows.
+5. If step 3 or 4 fails, remove `artifacts/<runId>/` and return 500.
+
+A process killed between steps 3 and 4 leaves files without a run. They are harmless and v0.1 has no cleaner.
+
+The orchestration is a function in the `app` module, outside the route file, that takes the `db` and `storage` operations as arguments. That is the seam the rollback test uses to make a write fail.
+
+### Responses
+
+| Case | Status | Body |
+|---|---|---|
+| Created | 201 | `{ "id": "<runId>", "url": "/runs/<runId>" }` |
+| Invalid input | 400 | `{ "error": { "code": "<code>", "message": "<what to fix>" } }` |
+| Not a local request | 403 | `{ "error": { "code": "forbidden" } }` |
+| Write failed | 500 | `{ "error": { "code": "internal" } }` |
+
+Error bodies never carry paths, SQL or stack traces. Those are logged on the server.
+
+## 5. Other endpoints and pages
+
+### `POST /api/runs/[id]/decision`
+
+JSON body `{ "status": "approved" | "needs-fix", "note"?: string }`.
+
+The note rule (R11) is one function in `domain`, used by this handler and by the form:
+
+- `needs-fix`: a non-empty note is required.
+- `approved`: a non-empty note is required when the run has a `failed` check or its stored `testdiff` has a non-empty `findings`. This extends the base rule that the note is optional for `approved`: it is optional only when there is no failed check and no finding.
+
+The note is at most 2000 characters.
+
+Sets `status`, `decision_note` and `decided_at`, overwriting any previous decision (R10). Returns 200, 400 when the note is missing or too long or the status is not one of the two, 404 for an unknown run.
+
+### `GET /api/artifacts/[id]`
+
+Looks the artifact up by id in the database and builds the file path from the stored run id, artifact id and type. No part of the path comes from the request. Responds with the stored `mime_type` as `Content-Type` and `X-Content-Type-Options: nosniff`. 404 for an unknown id.
+
+### Run list (`/`)
+
+- Filters live in URL search parameters: `repo`, and `status` with the values `pending` (default), `approved`, `needs-fix`, `all`.
+- The repo filter offers the distinct `repo` values of existing runs.
+- Newest first. At most 100 rows, no pagination.
+- A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, and the superseded label.
+- When the run has no `testdiff` report, the `findings` and `allowed` cells show "—", not 0 (R5).
+
+### Run detail (`/runs/[id]`)
+
+- Checks in submission order, with command, duration and output tail. Failed ones stand out.
+- `testdiff`: either "not submitted", or `findings` and `allowed`. Each allowed entry shows its `reason` and `source`. A finding of a kind the UI does not know is shown generically: `kind`, `path`, `line` and its raw JSON.
+- If the stored report cannot be read in the expected shape, the raw JSON is shown with a warning.
+- Screenshots, served by `GET /api/artifacts/[id]`.
+- The decision form. An approval that needed a note under R11 is labelled as an override.
+
+## 6. Access control without authentication (R13)
+
+Three measures replace authentication. Rate limiting is left out on purpose: the only client is on the same machine.
+
+1. **Bind to loopback.** Every start script passes `-H 127.0.0.1`, because Next.js binds to `0.0.0.0` by default.
+2. **`Host` check on every request**, in `proxy.ts`, including page and image reads. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write.
+3. **`Origin` check when the header is present.** Its hostname must be `127.0.0.1` or `localhost`, again without a fixed port. A request without `Origin` passes, so `curl` and the verifier script work.
+
+A failed check returns 403.
+
+The decision is the function `isLocalRequest(host, origin)` in `domain`; `proxy.ts` only calls it. Both are tested.
+
+## 7. Verifier script
+
+`scripts/submit-run.mjs`: Node, no imports outside the Node standard library, configured only by command-line arguments. Proof Board uses it for its own runs.
+
+Arguments:
+
+| Argument | Meaning |
+|---|---|
+| `--url <url>` | Base URL of the board |
+| `--repo <name>` | `repo` of the run |
+| `--title <text>` | `title` of the run |
+| `--check "<name>=<command>"` | One check; repeatable, at least one |
+| `--base <ref>` | Run testdiff against this ref |
+| `--screenshots <dir>` | Directory with the images to send |
+| `--pr-url <url>` | `prUrl` of the run |
+| `--testdiff-bin <path>` | The testdiff executable to use |
+
+`branch` and `commitSha` are read from git in the current directory.
+
+The script looks for testdiff in `node_modules/.bin/testdiff` of the current directory, then on `PATH`. `--testdiff-bin` overrides both.
+
+Steps:
+
+1. Run each given check command; record exit code (0 is `passed`, anything else `failed`), duration and the tail of the output.
+2. If `--base <ref>` is given, run `testdiff --base <ref>`:
+
+| testdiff exit | `testdiff` field | Extra check |
+|---|---|---|
+| 0 | Parsed stdout | None |
+| 1 | Parsed stdout (it has findings) | None |
+| 2 | Omitted | A `failed` check named `testdiff` with stderr as `outputTail` |
+
+   Without `--base`, testdiff is skipped and the field is omitted.
+3. Collect the images from the given screenshot directory.
+4. Send everything in one `POST /api/runs`.
+
+Exit code: 0 when the server answered 201, even when a check failed or testdiff exited 1. Non-zero only when the arguments are invalid or the upload itself fails. The verdict on the evidence belongs to the board, not to the script.
+
+## 8. Decisions
+
+- **D1. Immutable runs, no upsert.** A re-run is new evidence for a possibly new commit. Updating in place would mix evidence from two executions under one decision.
+- **D2. One multipart request.** Two steps or base64 in JSON would either need a half-created run or inflate the payload. One request keeps the verifier to one command and makes R9 possible.
+- **D3. Raw `testdiff` JSON.** The report is a public contract owned by another tool, and it requires consumers to ignore what they do not know. Normalising it would tie this schema to that one.
+- **D4. Mismatched commit is a 400, not a warning.** The script is ours, so a mismatch is a bug in it, and showing evidence for the wrong commit defeats the product.
+- **D5. Decision as a Route Handler, not a Server Action.** Both mutations go through the same request checks and are tested the same way in Vitest.
+- **D6. One data directory variable.** One temporary directory isolates a test run completely.
+- **D7. Hand-written validation.** The payload is small; a library would be a dependency for a few functions.
+
+## 9. Verification
+
+### Vitest
+
+- **Domain:** `RunInput` validation, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, superseded, `isLocalRequest`.
+- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list filters, the 100-row limit, counts, "—" versus 0.
+- **Handlers and proxy,** called directly with `Request` objects:
+  - a valid submission creates the run, checks, artifact rows and files;
+  - a forced file-write failure and a forced database failure each leave no row and no `artifacts/<runId>/`;
+  - a file with an image `Content-Type` but other content is rejected;
+  - a `testdiff` report for another commit, without `allowed`, or with another `schemaVersion` is rejected;
+  - a foreign `Host` is rejected on GET and POST; a foreign `Origin` is rejected; no `Origin` passes; a local `Origin` on another port passes;
+  - the artifact response carries `nosniff` and the detected type;
+  - the decision handler enforces R11 and overwrites a previous decision.
+
+### Playwright `/verify`
+
+Runs against the production build on its own port, bound to `127.0.0.1`, with a temporary `PROOFBOARD_DATA_DIR` and `reuseExistingServer: false`. Data is created only through the real `POST /api/runs`, never by writing to the database.
+
+Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
+
+### Done
+
+Typecheck, Biome, Vitest, `next build` and `/verify` are green, and `testdiff` reports no findings on the branch.
+
+## 10. Open details
+
+No open design decisions. These checks wait for the scaffold:
+
+- **Biome boundaries.** `biome check` accepts the `noRestrictedImports` configuration in section 2 (`options.paths` and `options.patterns` inside `overrides`) on Biome 2.6, and reports a forbidden import in each layer.
+- **Build without the variable.** `next build` passes with `PROOFBOARD_DATA_DIR` unset.
+- **testdiff from GitHub.** Installing the devDependency in section 1 puts a `testdiff` executable in `node_modules/.bin`.
