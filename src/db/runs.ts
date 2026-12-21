@@ -13,8 +13,8 @@ export type NewRun = Omit<RunInput, "checks"> & {
 /** Inserts a run and its checks, all or nothing (R9). */
 export function insertRun(database: DatabaseConnection, run: NewRun): void {
   const insertRunRow = database.prepare(
-    `INSERT INTO runs (id, repo, branch, commit_sha, title, pr_url, created_at)
-     VALUES (@id, @repo, @branch, @commitSha, @title, @prUrl, @createdAt)`,
+    `INSERT INTO runs (id, repo, branch, commit_sha, title, pr_url, testdiff, created_at)
+     VALUES (@id, @repo, @branch, @commitSha, @title, @prUrl, @testdiff, @createdAt)`,
   );
   const insertCheckRow = database.prepare(
     `INSERT INTO checks (id, run_id, position, name, status, command, duration_ms, output_tail)
@@ -28,6 +28,7 @@ export function insertRun(database: DatabaseConnection, run: NewRun): void {
       commitSha: run.commitSha,
       title: run.title,
       prUrl: run.prUrl ?? null,
+      testdiff: run.testdiff ?? null,
       createdAt: run.createdAt,
     });
     for (const [position, check] of run.checks.entries()) {

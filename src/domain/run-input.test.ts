@@ -330,11 +330,28 @@ describe("parseRunInput: check outputTail", () => {
 });
 
 describe("parseRunInput: testdiff", () => {
+  const report = { schemaVersion: 1, head: { commit: COMMIT_SHA }, findings: [], allowed: [] };
+
   it.each([
-    [{ schemaVersion: 1, head: { commit: COMMIT_SHA }, findings: [], allowed: [] }],
-    [null],
-    ["report"],
-  ])("rejects a testdiff key with the value %j", (testdiff) => {
-    expectError({ ...minimalRun(), testdiff }, "testdiff: is not supported yet; remove the field");
+    [{ ...report, schemaVersion: 2 }, "testdiff.schemaVersion: must be the number 1"],
+    [null, "testdiff: must be an object"],
+    ["report", "testdiff: must be an object"],
+  ])("rejects a testdiff key with the value %j", (testdiff, error) => {
+    expectError({ ...minimalRun(), testdiff }, error);
+  });
+
+  it("carries the report as compact JSON text", () => {
+    const result = parseRunInput({ ...minimalRun(), testdiff: report });
+
+    expect(result).toEqual({
+      ok: true,
+      value: { ...minimalRun(), testdiff: JSON.stringify(report) },
+    });
+  });
+
+  it("compares head.commit with the lowercased commitSha", () => {
+    const run = { ...minimalRun(), commitSha: COMMIT_SHA.toUpperCase(), testdiff: report };
+
+    expect(parseRunInput(run)).toMatchObject({ ok: true, value: { commitSha: COMMIT_SHA } });
   });
 });

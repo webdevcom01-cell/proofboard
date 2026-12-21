@@ -1,4 +1,5 @@
 import type { Result } from "./result";
+import { isJsonObject, parseCommitShaText, parseTestdiff } from "./testdiff-report";
 
 const CHECK_STATUSES = ["passed", "failed", "skipped"] as const;
 
@@ -23,6 +24,8 @@ export type RunInput = {
   readonly prUrl?: string;
   /** At least one. */
   readonly checks: readonly CheckInput[];
+  /** The validated `testdiff` report as compact JSON text, the text that is stored. */
+  readonly testdiff?: string;
 };
 
 const MAX_LABEL_LENGTH = 200;
@@ -30,10 +33,8 @@ const MAX_PR_URL_LENGTH = 500;
 const MAX_COMMAND_LENGTH = 2000;
 const MAX_CHECKS = 50;
 const MAX_OUTPUT_TAIL_BYTES = 65536;
-const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
 type Parsed<T> = Result<T, string>;
-type JsonObject = Readonly<Record<string, unknown>>;
 
 function succeed<T>(value: T): Parsed<T> {
   return { ok: true, value };
@@ -41,10 +42,6 @@ function succeed<T>(value: T): Parsed<T> {
 
 function fail(error: string): { readonly ok: false; readonly error: string } {
   return { ok: false, error };
-}
-
-function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseText(value: unknown, path: string, maxLength: number): Parsed<string> {
@@ -70,11 +67,7 @@ function parseCommitSha(value: unknown): Parsed<string> {
   if (typeof value !== "string") {
     return fail("commitSha: must be a string");
   }
-  const lowercased = value.toLowerCase();
-  if (!COMMIT_SHA.test(lowercased)) {
-    return fail("commitSha: must be the full commit SHA, 40 hexadecimal characters");
-  }
-  return succeed(lowercased);
+  return parseCommitShaText(value, "commitSha");
 }
 
 function parsePrUrl(value: unknown): Parsed<string | undefined> {
@@ -194,10 +187,6 @@ export function parseRunInput(input: unknown): Parsed<RunInput> {
   if (!isJsonObject(input)) {
     return fail("run: must be a JSON object");
   }
-  // Rejected rather than ignored, so a report is never dropped silently.
-  if (Object.hasOwn(input, "testdiff")) {
-    return fail("testdiff: is not supported yet; remove the field");
-  }
   const repo = parseText(input.repo, "repo", MAX_LABEL_LENGTH);
   if (!repo.ok) {
     return repo;
@@ -222,6 +211,10 @@ export function parseRunInput(input: unknown): Parsed<RunInput> {
   if (!checks.ok) {
     return checks;
   }
+  const testdiff = parseTestdiff(input.testdiff, commitSha.value);
+  if (!testdiff.ok) {
+    return testdiff;
+  }
   return succeed({
     repo: repo.value,
     branch: branch.value,
@@ -229,5 +222,6 @@ export function parseRunInput(input: unknown): Parsed<RunInput> {
     title: title.value,
     prUrl: prUrl.value,
     checks: checks.value,
+    testdiff: testdiff.value,
   });
 }
