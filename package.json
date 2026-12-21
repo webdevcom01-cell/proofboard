@@ -1,0 +1,30 @@
+{
+  "name": "proofboard",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "^22.22.3"
+  },
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check --error-on-warnings",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "^22.0.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "testdiff": "git+https://github.com/webdevcom01-cell/testdiff.git#v0.2.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
