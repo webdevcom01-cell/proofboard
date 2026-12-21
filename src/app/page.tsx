@@ -119,9 +119,15 @@ function RunTable({ runs }: { readonly runs: readonly RunListItem[] }): JSX.Elem
           <th scope="col">Branch</th>
           <th scope="col">SHA</th>
           <th scope="col">Title</th>
-          <th scope="col">Failed checks</th>
-          <th scope="col">Findings</th>
-          <th scope="col">Allowed</th>
+          <th scope="col" className="count">
+            Failed checks
+          </th>
+          <th scope="col" className="count">
+            Findings
+          </th>
+          <th scope="col" className="count">
+            Allowed
+          </th>
           <th scope="col">Status</th>
         </tr>
       </thead>
