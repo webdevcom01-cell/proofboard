@@ -124,7 +124,7 @@ The `testdiff` report is stored raw in one column and parsed when read. It is no
 
 - **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch`, whatever its status, is newer. Computed only in SQL, in the `db` list query, over all runs and not only the listed ones.
 - **Order of runs:** "newer" and "newest first" always compare `(created_at, rowid)`. `rowid` breaks the tie when two runs carry the same `created_at`, which happens when they arrive in the same millisecond (in Vitest, for example), so the order and the superseded label are deterministic.
-- **Counts in the list:** failed checks, `findings`, `allowed` and screenshots are computed when read, not stored.
+- **Counts in the list:** failed checks, `findings`, `allowed` and screenshots are computed when read, not stored. The list query selects the stored `testdiff` text, and `domain` parses it and counts `findings` and `allowed`. SQLite JSON functions are not used for this: they fail with "malformed JSON" at about 1000 nesting levels, which a report accepted at ingest can have, so one such report would break the whole list.
 
 ## 4. Ingest: `POST /api/runs`
 
@@ -145,6 +145,7 @@ type RunInput = {
   readonly prUrl?: string;
   /** At least one. */
   readonly checks: readonly CheckInput[];
+  /** As sent. After validation the run carries it as compact JSON text. */
   readonly testdiff?: TestdiffReport;
 };
 
@@ -184,6 +185,8 @@ A value over its limit is rejected with 400. Nothing is truncated on the server.
 
 The contract is <https://github.com/webdevcom01-cell/testdiff/blob/v0.2.0/docs/DESIGN.md>, section 2 "JSON report" and section 7.
 
+`TestdiffReport` is the format that is sent. After validation the run carries the report as compact JSON text, `JSON.stringify` of the parsed report, and that text is what is stored in `runs.testdiff`.
+
 ```ts
 /** What ingest requires. Everything else in the report is stored as sent. */
 type TestdiffReport = {
@@ -195,8 +198,12 @@ type TestdiffReport = {
 ```
 
 - `schemaVersion` must be `1`, and `findings` and `allowed` must be arrays. A report without `allowed` (testdiff v0.1) is rejected.
-- `head.commit` is lowercased, must match `^[0-9a-f]{40}$`, and must equal the lowercased `commitSha` (R6).
+- `head.commit` is lowercased, must match `^[0-9a-f]{40}$` (the same rule as `commitSha`), and must equal the lowercased `commitSha` (R6). It is lowercased only for the comparison and stored as sent.
 - Unknown fields and unknown finding kinds are accepted, as the testdiff contract requires of consumers.
+- `testdiff` may be absent; `null` is invalid. Every failure is 400 `invalid_run`, with a message that names the field, for example `testdiff.head.commit: ...`.
+- The order of the checks: the shape, then the commit comparison, then the size.
+- The report is at most 1048576 bytes, measured as the UTF-8 bytes of its compact JSON text, the text that is stored. Values are not changed, but whitespace of the sent report is not preserved, because the report is parsed and serialized again.
+- `JSON.stringify` throws a `RangeError` on extremely deep nesting. That is a validation error, not a 500.
 
 ### Screenshot validation
 
@@ -243,7 +250,7 @@ Error bodies never carry paths, SQL or stack traces. Those are logged on the ser
 
 ### Request body limit
 
-Because `proxy.ts` exists, Next.js buffers only part of a request body: 10 MB by default (`experimental.proxyClientMaxBodySize`). `next.config.ts` sets it to 32 MB, because a valid run can reach about 20 MB: JSON escapes a control character as 6 bytes, and 50 checks may each carry 65536 of them in `outputTail`. A longer multipart body is cut, fails to parse and returns 400 `invalid_request`. Slice 5 must raise the limit again before accepting screenshots.
+Because `proxy.ts` exists, Next.js buffers only part of a request body: 10 MB by default (`experimental.proxyClientMaxBodySize`). `next.config.ts` sets it to 32 MB, because a valid run can reach about 21 MB: JSON escapes a control character as 6 bytes, and 50 checks may each carry 65536 of them in `outputTail` (about 20 MB); a full `testdiff` report, sent as compact JSON, adds 1 MB. That fits in 32 MB. A longer multipart body is cut, fails to parse and returns 400 `invalid_request`. Slice 5 must raise the limit again before accepting screenshots.
 
 ## 5. Other endpoints and pages
 
@@ -275,6 +282,7 @@ Looks the artifact up by id in the database and builds the file path from the st
 - Newest first, by `(created_at, rowid)` (section 3). At most 100 rows, no pagination.
 - A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, and the superseded label.
 - When the run has no `testdiff` report, the `findings` and `allowed` cells show "—", not 0 (R5).
+- When the stored report cannot be read in the expected shape, both cells show "?". Each of the two cases has a `title` that explains it.
 
 ### Run detail (`/runs/[id]`)
 
