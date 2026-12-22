@@ -285,18 +285,41 @@ The request is buffered and parsed in memory, so one maximum request briefly nee
 
 ### `POST /api/runs/[id]/decision`
 
-JSON body `{ "status": "approved" | "needs-fix", "note"?: string }`.
+JSON body `{ "status": "approved" | "needs-fix", "note"?: string }`, validated by `parseDecisionInput` in `src/domain/decision-input.ts`.
 
-The note rule (R11) is one function in `domain`, used by this handler and by the form:
+**Media type.** The request must be `application/json`; parameters such as `charset` are allowed and the type is compared without regard to case. Anything else, including `application/json-patch+json` and a missing `Content-Type`, is 400 `invalid_request`. The reason: a page on another local port passes the `Origin` check (section 6, the port is not checked) and may send `text/plain` without a CORS preflight; for `application/json` the browser sends a preflight first, gets no CORS answer and never sends the request.
 
-- `needs-fix`: a non-empty note is required.
-- `approved`: a non-empty note is required when the run has a `failed` check or its stored `testdiff` has a non-empty `findings`. This extends the base rule that the note is optional for `approved`: it is optional only when there is no failed check and no finding.
+**Body.**
 
-The note is at most 2000 characters.
+- `status` must be `approved` or `needs-fix`; `pending` and anything else are invalid, because a decided run cannot go back (R10).
+- `note` is optional. When present it must be a string; `null` is invalid.
+- The note is at most 2000 characters (the string `length`), checked before the blank check.
+- A blank note, empty after trimming, counts as no note. Any other note is stored exactly as sent, with its spaces and line breaks.
+- Unknown fields are ignored.
 
-"Non-empty" means non-empty after trimming: a note of only whitespace does not satisfy a required note.
+**Note rule (R11).** One function, `isNoteRequired` in `src/domain/note-rule.ts`, used by this handler and later by the form. The file has only type imports, so the browser can import it.
 
-Sets `status`, `decision_note` and `decided_at`, overwriting any previous decision (R10). When the new decision is `approved`, needs no note and comes without one, `decision_note` is set to `NULL`, so the note of an earlier decision does not stay on the run. Returns 200, 400 when the note is missing or too long or the status is not one of the two, 404 for an unknown run.
+- `needs-fix`: a note is always required.
+- `approved`: a note is required when the run has a `failed` check, its stored `testdiff` has a non-empty `findings`, or its stored `testdiff` report cannot be read, because an unreadable report may hide findings.
+- Allowed entries, skipped checks and a report that was not submitted do not require a note (R12, R5).
+
+The evidence is read by `findDecisionEvidence` in `src/db/decisions.ts`: this run's failed checks, and the stored report summarized in `domain`, never with SQLite JSON functions (section 3).
+
+**Saving.** `saveDecision` sets `status`, `decision_note` and `decided_at` (ISO 8601 UTC) of this run in one `UPDATE`, overwriting any previous decision (R10). Without a note, `decision_note` becomes `NULL`, so the note of an earlier decision does not stay on the run. There is no transaction around the read and the update: the evidence never changes (R1). A superseded run can be decided like any other.
+
+**Order of work:** the media type, the JSON, the body (400), then the run (404), then the note rule (400), then the update. So an invalid body for an unknown run is 400, and a valid `needs-fix` without a note for an unknown run is 404. The id from the request is only a SQL parameter.
+
+| Case | Status | Body |
+|---|---|---|
+| Saved | 200 | `{ "id": "<runId>", "status": "<status>" }` |
+| Not `application/json` | 400 | `{ "error": { "code": "invalid_request", "message": "Send the request as application/json." } }` |
+| Not valid JSON, including an empty body | 400 | `{ "error": { "code": "invalid_json", "message": "The body must be valid JSON." } }` |
+| The body breaks a rule above, or a required note is missing | 400 | `{ "error": { "code": "invalid_decision", "message": "<what to fix>" } }` |
+| Unknown run, including an empty id and a real id in uppercase | 404 | `{ "error": { "code": "not_found" } }` |
+| Not a local request | 403 | `{ "error": { "code": "forbidden" } }` |
+| The data directory is missing or not configured, or the database fails; the directory is not created | 500 | `{ "error": { "code": "internal" } }` |
+
+The reason for a 500 is logged on the server; the body never carries it.
 
 ### `GET /api/artifacts/[id]`
 
@@ -438,7 +461,7 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) for both decisions with no report, 0 findings, only allowed entries, a failed check, a finding, both, and an unreadable report, the decision input (every error message, 2000 and 2001 characters, `pending`, a note kept exactly as sent, a blank note as no note, an unknown field, and a body that is not an object), `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
 - **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
@@ -453,7 +476,8 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
   - for a missing data directory, the `storage` write error names `<dataDirectory>/artifacts`, the first directory that could not be created, not the run directory below it;
   - when a file write fails and removing the run directory fails too, `storage` throws an `AggregateError` with the write error, then the removal error;
   - the artifact route module exports only `GET`;
-  - the decision handler enforces R11 and overwrites a previous decision.
+  - the decision handler changes exactly the three decision columns of that run, compared over all rows of `runs`, `checks` and `artifacts` with a second run on the board; a second decision replaces the first, with a new time and without the old note; an approval without a note is rejected for a failed check, a finding and an unreadable report, changes nothing, and succeeds with a note; a skipped check, allowed entries and a failed check of another run need no note; `needs-fix` without a note or with only whitespace is rejected and leaves the earlier decision as it was; a superseded run can be decided; `text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`, `application/json-patch+json` and a missing media type are rejected and change nothing, `Application/JSON; charset=utf-8` is accepted; an empty body and broken JSON are `invalid_json`; an unknown id, an empty id and a real id in uppercase answer 404 and change nothing; the body is checked before the run and the run before the note rule; a missing data directory answers 500 without a path in the body, is logged and is not created;
+  - the decision route module exports only `POST`.
 
 ### Playwright `/verify`
 
@@ -464,6 +488,8 @@ Runs against the production build on its own port, bound to `127.0.0.1`, with a 
 `e2e/run-detail.spec.ts`: a run opened from the list by its title shows its checks in order, opens only the failed output, keeps an output's exact text (a leading empty line, a color code and a `<script>` tag), shows the captions, loads an image and logs no console error; the older pending run shows "superseded" and the newer one does not; an unknown id answers 404 and links back to the list; 200-character names, a 500-character `prUrl`, a 2000-character command, a 3000-character output without spaces, a 255-character image name and a 4000-pixel-wide image do not widen the page.
 
 `e2e/testdiff-report.spec.ts`: a real testdiff v0.2.0 report shows all seven kinds, both reasons and both sources; a run without a report and one with 0 findings show different sentences and no entry headings; an unknown kind shows its raw JSON; `"a b"` and `"a  b"`, and the paths `a b.ts` and `a  b.ts`, differ in the rendered text, and a 3000-character value without spaces does not widen the page.
+
+`e2e/decision.spec.ts`: each test uses a `repo` of its own and filters the list by it, because all specs share one database. A run approved through the API leaves the default list and is listed under `status=approved`. A page served from `127.0.0.1` on another port tries to approve a run with `fetch`, as `application/json` and as `text/plain`: both fetches fail in the page and the run is still pending in the list. The result is judged by the list, because Playwright does not report these blocked responses. A decision with a foreign `Host`, and one with a foreign `Origin`, answer 403 and the run stays pending.
 
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
 

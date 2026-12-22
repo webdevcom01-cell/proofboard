@@ -43,8 +43,8 @@ One ingest endpoint, `POST /api/runs`, and one reference verifier script that us
 - **R10. One current decision per run**: `approved` or `needs-fix`, a note, and the time it was made. It can be changed. There is no decision history, and a decided run cannot go back to `pending`.
 - **R11. When a note is required.**
   - `needs-fix`: always.
-  - `approved`: when the run has a failed check or a non-empty `testdiff.findings`. The board shows such an approval as an override.
-  - `approved` with no failed check and no findings: optional.
+  - `approved`: when the run has a failed check, a non-empty `testdiff.findings`, or a stored `testdiff` report that cannot be read. The board shows such an approval as an override.
+  - `approved` in every other case: optional.
 - **R12. Allowed findings and skipped checks do not require a note**, but they are always visible, with their reasons.
 
 ### Access
