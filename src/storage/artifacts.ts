@@ -44,12 +44,16 @@ function ensureArtifactsDirectory(dataDirectory: string): string {
   return directory;
 }
 
+/** `<runDirectory>/<artifactId>.<ext>`, the one place that names an artifact file. */
+function artifactFilePath(runDirectory: string, artifactId: string, mimeType: ImageType): string {
+  // The path depends on PROOFBOARD_DATA_DIR and is known only at run time, so
+  // the build must not trace the whole project for it.
+  return path.join(/*turbopackIgnore: true*/ runDirectory, `${artifactId}.${EXTENSIONS[mimeType]}`);
+}
+
 function writeFiles(runDirectory: string, artifacts: readonly ArtifactFile[]): void {
   for (const artifact of artifacts) {
-    const fileName = `${artifact.id}.${EXTENSIONS[artifact.mimeType]}`;
-    // The path depends on PROOFBOARD_DATA_DIR and is known only at run time, so
-    // the build must not trace the whole project for it.
-    const filePath = path.join(/*turbopackIgnore: true*/ runDirectory, fileName);
+    const filePath = artifactFilePath(runDirectory, artifact.id, artifact.mimeType);
     writeFileSync(filePath, artifact.bytes, {
       flag: "wx",
       // Flushed before its row is inserted, so a crash is less likely to leave a
