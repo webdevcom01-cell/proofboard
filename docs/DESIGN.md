@@ -441,23 +441,51 @@ Arguments:
 
 The script looks for testdiff in `node_modules/.bin/testdiff` of the current directory, then on `PATH`. `--testdiff-bin` overrides both.
 
+Everything the board could reject in the arguments and the repository is checked before the first check runs, so a long run is never lost at the end. The images are read after the checks, because a check may make them; a testdiff report the board rejects, such as one for another commit (R6), is found only at the upload.
+
 Steps:
 
-1. Run each given check command; record exit code (0 is `passed`, anything else `failed`), duration and the tail of the output. The script itself cuts `outputTail` to at most 65536 UTF-8 bytes before sending, and never cuts inside a UTF-8 character. The server rejects a longer value and does not truncate it (section 4).
-2. If `--base <ref>` is given, run `testdiff --base <ref>`:
+1. **Arguments**, parsed strictly: an unknown option or a positional argument is an error. `--url`, `--repo` and `--title` are required, and `--url` must be an `http:` or `https:` URL. `--repo`, `--title`, each check name and each check command must be non-empty after trimming; `--repo`, `--title` and a check name are at most 200 characters, a command at most 2000. A `--check` is split at its first `=`; one without `=` is an error. There are 1 to 50 checks, or 1 to 49 with `--base`, because a failed testdiff adds one check and the board accepts at most 50. `--pr-url` must start with `http://` or `https://` and is at most 500 characters. With `--base`, the ref must be non-empty after trimming and the testdiff command `<bin> --base <ref>` at most 2000 characters.
+2. **Screenshot folder**, with `--screenshots`: the path must be a directory. Its images are read only in step 8. The folder must be outside the repository or ignored by git, or the images a check writes there fail the re-check in step 7.
+3. **Repository**: the current directory must be inside a git work tree with at least one commit, on a branch (`git symbolic-ref --short -q HEAD`, so a detached HEAD is an error) whose name is at most 200 characters, without uncommitted changes (`git status --porcelain` is empty; ignored files do not count). `commitSha` is `git rev-parse HEAD`, `branch` the symbolic ref.
+4. **Board probe**: one `GET /` on `--url`. A network error or any status that is not 2xx stops the script. A board with a missing data directory answers 500 here.
+5. **Checks**, in the given order, each through `/bin/sh` in the current directory as `exec 2>&1`, a newline and the command, with stdin closed and no time limit. Stdout and stderr arrive through one pipe, so their order is kept; read from two pipes it is lost. The output is read as it arrives and only its end is kept, then it is decoded as UTF-8, with U+FFFD for invalid bytes, and the decoded text is cut to at most 65536 UTF-8 bytes, never starting inside a character. The cut comes after decoding because an invalid byte decodes to 3 bytes: 70000 bytes `0xff` decode to 196608 bytes. Exit code 0 is `passed`; anything else, including a kill by a signal, is `failed`. `durationMs` is rounded to whole milliseconds. The `command` sent is the given command, without `exec 2>&1`. Color codes are not removed.
+6. **testdiff**, only with `--base`: `<bin> --base <ref>`, run with a buffer far above 1 MB, because testdiff prints its report indented, about 1.35 times its compact size, so a report the board accepts can print over 1 MB.
 
-| testdiff exit | `testdiff` field | Extra check |
+| testdiff result | `testdiff` field | Extra check |
 |---|---|---|
-| 0 | Parsed stdout | None |
-| 1 | Parsed stdout (it has findings) | None |
-| 2 | Omitted | A `failed` check named `testdiff` with stderr as `outputTail` |
-| 0 or 1, but stdout is not valid JSON | Omitted | Same as exit 2 |
+| Exit 0 or 1, stdout is JSON whose compact form is at most 1048576 bytes | Parsed stdout | None |
+| It could not start | Omitted | `testdiff could not run: <error message>` |
+| Another exit code, or a signal | Omitted | Its stderr, or `testdiff exited with <code>` when stderr is empty |
+| Exit 0 or 1, stdout is not JSON | Omitted | A sentence saying so, then stderr |
+| Exit 0 or 1, compact JSON over 1048576 bytes | Omitted | The compact size and the limit |
 
-   Without `--base`, testdiff is skipped and the field is omitted.
-3. Collect the images from the given screenshot directory.
-4. Send everything in one `POST /api/runs`.
+   The extra check (R7) is `failed`, named `testdiff`, with the command `<bin> --base <ref>`, its duration, and its `outputTail` cut as in step 5. Without `--base`, testdiff is skipped and the field is omitted.
+7. **Re-check**: the same HEAD, the same branch and still no uncommitted changes. A check that changes the tree or makes a commit would otherwise send evidence for another commit, so the script stops and says that nothing was sent.
+8. **Screenshots**, after the checks, because a check may make them (Playwright, for example) and images read before the checks could be stale evidence of an older run. The folder must still be a directory. Only regular files whose name does not start with `.` and ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in any case, are sent, in name order; subdirectories are not read. More than 20 such files, one over 10485760 bytes, or a name over 255 characters stops the script with exit 2, and nothing is sent.
+9. **Upload**: one multipart `POST /api/runs` with the `run` JSON (`repo`, `branch`, `commitSha`, `title`, `prUrl` when given, `checks`, `testdiff` when sent) and each image as a `screenshot` part with its file name.
+10. **Output**: exactly four lines on stdout:
 
-Exit code: 0 when the server answered 201, even when a check failed or testdiff exited 1. Non-zero only when the arguments are invalid or the upload itself fails. The verdict on the evidence belongs to the board, not to the script.
+```text
+checks: <passed> passed, <failed> failed
+testdiff: <n> findings, <m> allowed
+screenshots: <n>
+http://127.0.0.1:3000/runs/<runId>
+```
+
+The second line is `testdiff: not run` without `--base`, and `testdiff: failed, see the testdiff check` when testdiff failed. The last line is the absolute URL of the run page.
+
+Every failure prints exactly one line to stderr, `submit-run: <message>`, without a stack trace, and nothing to stdout. A rejected upload reads `the board rejected the run with <status> <code>: <message>`, taken from the error body when it has them.
+
+| Exit code | Case |
+|---|---|
+| 0 | The board answered 201, even when a check failed or testdiff exited 1 |
+| 1 | The board cannot be reached, answers anything but 2xx to the probe, or does not answer 201 to the upload; any unexpected error |
+| 2 | Invalid arguments or repository state, before or after the checks |
+
+The verdict on the evidence belongs to the board, not to the script.
+
+The board must run from a folder other than the checkout the checks build in. A board served by `next start` from a folder where `next build` runs again answers 500 for a JS chunk of the run page.
 
 ## 8. Decisions
 
@@ -509,6 +537,8 @@ Runs against the production build on its own port, bound to `127.0.0.1`, with a 
 
 `e2e/request-path.spec.ts`: `GET` `/runs/%zz`, `/runs/%E0%A4%A`, `/api/artifacts/%FF` and `/%`, and a valid decision sent to `/api/runs/%zz/decision`, answer 404 `not_found` as JSON; `/runs/%zz` with a foreign `Host` answers 403. It is the test that shows Next.js no longer answers 500, because Vitest calls the proxy directly and never reaches Next.js.
 
+`e2e/submit-run.spec.ts` runs the script with an async `spawn` against the production build, each test in a git repository of its own in a temporary directory, with the real testdiff given by `--testdiff-bin`, and fake testdiff executables committed into the repository. A clean branch with a PR URL, `--base`, four checks (stdout and stderr interleaved, `exit 3`, `kill -9 $$`, and `cat`, which ends only because stdin is closed) and a folder with `b.PNG`, `._b.png`, `.DS_Store` and `notes.txt`, plus a fifth check that writes `c.png` into it, prints the four lines and shows the full SHA, the branch, the PR link, the checks in order, the interleaved output exactly, and the two images `b.PNG` and `c.png`. Outputs of 5000000 `x` then `č`, 70000 bytes `0xff`, `a`, 70000 `x` then `😀`, and 30000 `€` are stored at most 65536 UTF-8 bytes long, ending in `xč`, only U+FFFD, ending in `x😀`, and only `€`. A report of 9000 findings printed over 1 MB is sent. A missing ref, a missing executable, output that is not JSON and a report over 1 MB compact each become a failed `testdiff` check and no report. Invalid arguments and repository states are refused with exit 2 and one stderr line, those found before the checks without running any check (a marker file proves it), and leave no run. 21 images in the folder are refused with exit 2 after the checks and leave no run. A closed port and a board answering 500 to the probe exit 1 before any check; a report for another commit gets 400 `invalid_run` and exit 1. 50 checks without `--base` and 49 with it are sent.
+
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
 
 ### Done
@@ -540,3 +570,13 @@ Confirmed in Slice 7B (2026-12-22):
 
 - **The build does not guard the client boundary.** With Next.js 16.5.3, `next build` passes when a client component imports `@/domain/sha256` (`node:crypto`) or `@/domain/testdiff-report` (`Buffer`). That is why the two plugins in section 2 exist.
 - **A CSP in `next.config.ts` replaces the route's.** Measured on a copy of `main`: a `Content-Security-Policy` set in `next.config.ts` replaces the artifact route's `default-src 'none'; sandbox`, and every existing test still passes. That is why frames are refused with `X-Frame-Options` (section 6).
+
+Confirmed in Slice 8A (2026-12-22), with Node 22.22.3, Next.js 16.5.3, testdiff v0.2.0 and the production build:
+
+- **`spawnSync` and a large output.** With its default `maxBuffer`, `spawnSync` fails with `ENOBUFS` on 5 MB of output and reports no exit code. That is why the checks are read as a stream.
+- **Cutting raw bytes is not enough.** Keeping the last 65536 raw bytes fails: 70000 bytes `0xff` decode to 196608 bytes of U+FFFD, and the board rejects the whole run with 400. The script cuts after decoding (section 7, step 5).
+- **Two pipes lose the order.** Reading stdout and stderr from two pipes gives `out1 out2 … err1 err2`. With `exec 2>&1` before the command the order is kept and the exit code is unchanged.
+- **testdiff prints its report indented** by 2 spaces, about 1.35 times its compact size (384 against 285 bytes for a one-finding report). So a report the board accepts, at most 1048576 bytes compact, can be over the default `maxBuffer` of 1 MB as printed.
+- **A board with a missing data directory** answers 500 to `GET /`, so the probe catches it before any check runs.
+- **No color codes when piped.** `vitest`, `biome`, `tsc`, `next build` and `playwright` print none when their output is piped, so the script removes none.
+- **A rebuild under a running board.** When `next build` runs with changed code in the folder a board is served from, that board answers 500 for a JS chunk of the run page. The board must run from a separate folder (section 7).
