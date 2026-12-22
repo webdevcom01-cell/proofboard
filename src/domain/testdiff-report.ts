@@ -124,8 +124,14 @@ export function parseTestdiff(value: unknown, commitSha: string): Parsed<string 
   return text;
 }
 
-/** Summarizes a stored report, or `null` when none was submitted. Never throws. */
-export function summarizeTestdiff(stored: string | null): TestdiffSummary {
+/** A stored report as read back: the one place that parses and checks it. */
+export type StoredTestdiff =
+  | { readonly kind: "not-submitted" }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "reported"; readonly report: TestdiffReport };
+
+/** Reads a stored report, or `null` when none was submitted. Never throws. */
+export function readTestdiff(stored: string | null): StoredTestdiff {
   if (stored === null) {
     return { kind: "not-submitted" };
   }
@@ -136,11 +142,18 @@ export function summarizeTestdiff(stored: string | null): TestdiffSummary {
     return { kind: "unreadable" };
   }
   const report = checkTestdiffShape(parsed, "testdiff");
-  return report.ok
-    ? {
-        kind: "reported",
-        findings: report.value.findings.length,
-        allowed: report.value.allowed.length,
-      }
-    : { kind: "unreadable" };
+  return report.ok ? { kind: "reported", report: report.value } : { kind: "unreadable" };
+}
+
+/** Summarizes a stored report, or `null` when none was submitted. Never throws. */
+export function summarizeTestdiff(stored: string | null): TestdiffSummary {
+  const read = readTestdiff(stored);
+  if (read.kind !== "reported") {
+    return read;
+  }
+  return {
+    kind: "reported",
+    findings: read.report.findings.length,
+    allowed: read.report.allowed.length,
+  };
 }
