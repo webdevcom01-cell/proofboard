@@ -27,13 +27,14 @@ describe("isLocalRequest", () => {
   });
 
   it.each([
-    "http://localhost",
-    "http://localhost:9999",
-    "https://localhost:9999",
-    "http://127.0.0.1:9999",
-    "http://LOCALHOST:3000",
-  ])("accepts the origin %j", (origin) => {
-    expect(isLocalRequest("localhost:3000", origin)).toBe(true);
+    ["localhost:3000", "http://localhost:3000"],
+    ["localhost:3000", "https://localhost:3000"],
+    ["localhost:3000", "http://LOCALHOST:3000"],
+    ["LOCALHOST:3000", "http://localhost:3000"],
+    ["127.0.0.1:3210", "http://127.0.0.1:3210"],
+    ["localhost", "http://localhost"],
+  ])("accepts the host %j with the origin %j", (host, origin) => {
+    expect(isLocalRequest(host, origin)).toBe(true);
   });
 
   it.each([
@@ -45,6 +46,12 @@ describe("isLocalRequest", () => {
     "localhost:3000",
     "ftp://localhost",
     "http://localhost:3000/",
+    "http://localhost",
+    "http://localhost:9999",
+    "https://localhost:9999",
+    "http://localhost:30000",
+    "http://localhost:300",
+    "http://127.0.0.1:3000",
   ])("rejects the origin %j", (origin) => {
     expect(isLocalRequest("localhost:3000", origin)).toBe(false);
   });

@@ -39,12 +39,20 @@ describe("proxy", () => {
     expect(proxy(request)).toBeUndefined();
   });
 
-  it("lets a local Origin on a different port continue", () => {
+  it("lets an Origin with the same host and port as Host continue", () => {
     const response = proxy(
-      buildRequest("POST", { host: "127.0.0.1:3000", origin: "http://localhost:9999" }),
+      buildRequest("POST", { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000" }),
     );
 
     expect(response).toBeUndefined();
+  });
+
+  it("answers 403 to a local Origin on another port", () => {
+    const response = proxy(
+      buildRequest("POST", { host: "127.0.0.1:3000", origin: "http://127.0.0.1:9999" }),
+    );
+
+    expect(response?.status).toBe(403);
   });
 
   it("answers 403 with the error contract as JSON", async () => {

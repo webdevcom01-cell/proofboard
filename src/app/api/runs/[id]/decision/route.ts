@@ -27,9 +27,10 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   try {
-    // A page on another local port passes the Origin check in proxy.ts and may
-    // send text/plain without a preflight. For application/json the browser
-    // asks first, gets no CORS answer, and never sends the request.
+    // A page on another local port may send text/plain without a preflight.
+    // proxy.ts already refuses its Origin; this is a second guard: for
+    // application/json the browser asks first, gets no CORS answer, and never
+    // sends the request.
     if (!hasMediaType(request, JSON_MEDIA_TYPE)) {
       return badRequest("invalid_request", `Send the request as ${JSON_MEDIA_TYPE}.`);
     }
