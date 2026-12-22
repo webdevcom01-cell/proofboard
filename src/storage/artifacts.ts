@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DATA_DIRECTORY_VARIABLE, parseDataDirectory } from "@/domain/data-directory";
 import type { ImageType } from "@/domain/screenshots";
@@ -102,6 +102,19 @@ export function writeRunArtifacts(
 export function removeRunArtifacts(dataDirectory: string, runId: string): void {
   requireUuid(runId, "run id");
   rmSync(path.join(dataDirectory, ARTIFACTS_DIRECTORY, runId), { recursive: true });
+}
+
+/** Reads the bytes of `artifacts/<runId>/<artifactId>.<ext>`. Throws when the file is missing. */
+export function readArtifactFile(
+  dataDirectory: string,
+  runId: string,
+  artifactId: string,
+  mimeType: ImageType,
+): Buffer {
+  requireUuid(runId, "run id");
+  requireUuid(artifactId, "artifact id");
+  const runDirectory = path.join(dataDirectory, ARTIFACTS_DIRECTORY, runId);
+  return readFileSync(artifactFilePath(runDirectory, artifactId, mimeType));
 }
 
 /** Reads `PROOFBOARD_DATA_DIR` on use, never at import time: `next build` imports this module. */

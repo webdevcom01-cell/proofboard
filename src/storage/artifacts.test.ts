@@ -11,6 +11,7 @@ import {
 import {
   type ArtifactFile,
   getDataDirectory,
+  readArtifactFile,
   removeRunArtifacts,
   writeRunArtifacts,
 } from "./artifacts";
@@ -177,6 +178,49 @@ describe("removeRunArtifacts", () => {
       `The run id must be a lowercase UUID, got ${JSON.stringify(runId)}.`,
     );
     expect(listTree(root)).toEqual(before);
+  });
+});
+
+describe("readArtifactFile", () => {
+  it("reads the bytes of each image by its type", () => {
+    writeRunArtifacts(dataDirectory, RUN_ID, sampleArtifacts());
+
+    expect(readArtifactFile(dataDirectory, RUN_ID, PNG_ID, "image/png").toString()).toBe(
+      "png bytes",
+    );
+    expect(readArtifactFile(dataDirectory, RUN_ID, JPEG_ID, "image/jpeg").toString()).toBe(
+      "jpeg bytes",
+    );
+    expect(readArtifactFile(dataDirectory, RUN_ID, WEBP_ID, "image/webp").toString()).toBe(
+      "webp bytes",
+    );
+  });
+
+  it("reads the file of the given run", () => {
+    writeRunArtifacts(dataDirectory, RUN_ID, [artifact(PNG_ID, "image/png", "this")]);
+    writeRunArtifacts(dataDirectory, OTHER_RUN_ID, [artifact(PNG_ID, "image/png", "other")]);
+
+    expect(readArtifactFile(dataDirectory, OTHER_RUN_ID, PNG_ID, "image/png").toString()).toBe(
+      "other",
+    );
+  });
+
+  it("throws for a missing file", () => {
+    writeRunArtifacts(dataDirectory, RUN_ID, sampleArtifacts());
+
+    expect(() => readArtifactFile(dataDirectory, RUN_ID, PNG_ID, "image/jpeg")).toThrow("ENOENT");
+  });
+
+  it.each(UNSAFE_IDS)("throws for the run id %j", (runId) => {
+    expect(() => readArtifactFile(dataDirectory, runId, PNG_ID, "image/png")).toThrow(
+      `The run id must be a lowercase UUID, got ${JSON.stringify(runId)}.`,
+    );
+  });
+
+  it.each(UNSAFE_IDS)("throws for the artifact id %j", (artifactId) => {
+    expect(() => readArtifactFile(dataDirectory, RUN_ID, artifactId, "image/png")).toThrow(
+      `The artifact id must be a lowercase UUID, got ${JSON.stringify(artifactId)}.`,
+    );
   });
 });
 
