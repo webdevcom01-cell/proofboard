@@ -135,7 +135,8 @@ test("keeps long values and a wide image within the page", async ({ page, reques
   const id = await submitRun(request, {
     repo: "r".repeat(200),
     branch: "b".repeat(200),
-    title: "t".repeat(200),
+    // Not "t": run-list.spec.ts looks up its 200-character "t" title in the shared database.
+    title: "u".repeat(200),
     shaDigit: "d",
     prUrl: `https://example.com/${"p".repeat(480)}`,
     checks: [
