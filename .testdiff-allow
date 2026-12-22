@@ -1,1 +1,3 @@
 src/app/api/runs/route.test.ts [POST /api/runs: invalid_run > rejects a run with testdiff] Reports are accepted now; invalid ones are covered by a new test
+src/domain/local-request.test.ts [isLocalRequest > accepts the origin %j] An Origin must now match Host; the cases moved to "accepts the host %j with the origin %j" and "rejects the origin %j"
+src/proxy.test.ts [proxy > lets a local Origin on a different port continue] An Origin on another port now answers 403, as "answers 403 to a local Origin on another port" shows

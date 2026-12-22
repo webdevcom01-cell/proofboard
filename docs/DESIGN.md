@@ -290,7 +290,7 @@ The request is buffered and parsed in memory, so one maximum request briefly nee
 
 JSON body `{ "status": "approved" | "needs-fix", "note"?: string }`, validated by `parseDecisionInput` in `src/domain/decision-input.ts`.
 
-**Media type.** The request must be `application/json`; parameters such as `charset` are allowed and the type is compared without regard to case. Anything else, including `application/json-patch+json` and a missing `Content-Type`, is 400 `invalid_request`. The reason: a page on another local port passes the `Origin` check (section 6, the port is not checked) and may send `text/plain` without a CORS preflight; for `application/json` the browser sends a preflight first, gets no CORS answer and never sends the request.
+**Media type.** The request must be `application/json`; parameters such as `charset` are allowed and the type is compared without regard to case. Anything else, including `application/json-patch+json` and a missing `Content-Type`, is 400 `invalid_request`. The reason: a page on another local port may send `text/plain` without a CORS preflight. The `Origin` check (section 6) already refuses such a page; this rule is a second guard: for `application/json` the browser sends a preflight first, gets no CORS answer and never sends the request.
 
 **Body.**
 
@@ -408,7 +408,7 @@ Three measures replace authentication. Rate limiting is left out on purpose: the
 
 1. **Bind to loopback.** Every start script passes `-H 127.0.0.1`, because Next.js binds to `0.0.0.0` by default.
 2. **`Host` check on every request**, in `proxy.ts`. The proxy covers every route, not only `/api/*`, so the check also applies to the pages and to the artifacts. The hostname must be `127.0.0.1` or `localhost`. The port is not checked, so Playwright on its own port needs no exception. This is the defence against DNS rebinding, which can read as well as write. Next.js answers its own path normalization redirects (308, for example `/runs/` to `/runs`) before the proxy runs. They carry no data, and the redirect target is still checked.
-3. **`Origin` check when the header is present.** Its hostname must be `127.0.0.1` or `localhost`, again without a fixed port. A request without `Origin` passes, so `curl` and the verifier script work.
+3. **`Origin` check when the header is present.** Its hostname must be `127.0.0.1` or `localhost`, and its host and port must be exactly those of `Host`, compared without regard to case: only a page of the board itself passes. A page on another local port, such as another dev server, is refused, because it can send a multipart `POST /api/runs` without a CORS preflight. A request without `Origin` passes, so `curl` and the verifier script work.
 
 Both headers are matched strictly, as whole strings: `localhost` or `127.0.0.1` with an optional port, and nothing else. So `[::1]`, a `Host` with a trailing slash, and an `Origin` of `null` or with a trailing slash are rejected, and the `Origin` scheme must be `http` or `https`.
 
@@ -508,7 +508,7 @@ The board must run from a folder other than the checkout the checks build in. A 
   - a forced file-write failure and a forced database failure each leave no row and no `artifacts/<runId>/`;
   - a file with an image `Content-Type` but other content is rejected;
   - a `testdiff` report for another commit, without `allowed`, or with another `schemaVersion` is rejected;
-  - a foreign `Host` is rejected on GET and POST; a foreign `Origin` is rejected; no `Origin` passes; a local `Origin` on another port passes;
+  - a foreign `Host` is rejected on GET and POST; a foreign `Origin` is rejected; no `Origin` passes; an `Origin` with the same host and port as `Host` passes, and a local `Origin` on another port or with the other hostname is rejected;
   - a local request for a path that does not decode answers 404 `not_found`, the same path with a foreign `Host` answers 403, and a path with a valid escape continues;
   - a `run` part sent as a file with an invalid byte in `outputTail` and a lone surrogate escape in the title is stored with U+FFFD in both places;
   - the artifact response carries the exact bytes, the detected type and all five headers of section 5, for each image type, for a file sent with a wrong declared type, and for each image of one run and of another run;
@@ -533,6 +533,8 @@ Runs against the production build on its own port, bound to `127.0.0.1`, with a 
 `e2e/testdiff-report.spec.ts`: a real testdiff v0.2.0 report shows all seven kinds, both reasons and both sources; a run without a report and one with 0 findings show different sentences and no entry headings; an unknown kind shows its raw JSON; `"a b"` and `"a  b"`, and the paths `a b.ts` and `a  b.ts`, differ in the rendered text, and a 3000-character value without spaces does not widen the page.
 
 `e2e/decision.spec.ts`: each test uses a `repo` of its own and filters the list by it, because all specs share one database. A run approved through the API leaves the default list and is listed under `status=approved`. A page served from `127.0.0.1` on another port tries to approve a run with `fetch`, as `application/json` and as `text/plain`: both fetches fail in the page and the run is still pending in the list. The result is judged by the list, because Playwright does not report these blocked responses. A decision with a foreign `Host`, and one with a foreign `Origin`, answer 403 and the run stays pending.
+
+`e2e/submit-origin.spec.ts`: a page of the board sends a run as multipart with a `no-cors` fetch and the run is listed; a page served from `127.0.0.1` on another port sends the same request and no run is listed. The result is judged by the list, because the response cannot be read across origins.
 
 `e2e/decision-form.spec.ts`: each test uses a `repo` of its own. A run that needs no note says so and is approved without one, shows "No note." and is listed under `status=approved` without `override`. A run with a failed check and 2 findings names both in the sentence, refuses an approval without a note without sending a `POST`, and with a note reads `approved override` on its page and in the list. A `needs-fix` note with leading spaces, a tab and double spaces is shown exactly as typed, also after a reload. A decision answered with 500 `internal` (through `page.route`) shows "The decision was not saved (internal).", keeps the note and the `pending` status, and enables the buttons again. While a decision is held in flight (through `page.route`), both buttons are disabled; once it is answered they are enabled again. A run opened from the filtered list and approved is gone from the list after the browser's Back. A page served from `127.0.0.1` on another port cannot show the run page in an `<iframe>`. The run page answers with `X-Frame-Options: DENY`, and an artifact keeps exactly `Content-Security-Policy: default-src 'none'; sandbox` and has `X-Frame-Options: DENY` too; this is the only test that sees the config's headers together with the route's. The proxy's 404 for `/runs/%zz`, its 403 for a foreign `Host` and the not-found page of an unknown run each carry exactly one `X-Frame-Options: DENY` (section 6).
 
@@ -593,3 +595,7 @@ Confirmed in the R1-R13 check (2026-12-22), by changing the code on purpose, one
 - **Every rule is guarded by a test.** 38 deliberate changes, at least one per rule, each failed Vitest or Playwright, after the two tests below were added.
 - **A decision could have cleared evidence unnoticed.** A decision that also set `testdiff` or `pr_url` to `NULL` passed every test, because the decided run had neither. The decided run now has both.
 - **The bind address had no test.** `start` without `-H 127.0.0.1` passed every test, because the browser tests reach the board on `127.0.0.1` either way, and no test runs `dev`. A Vitest test now reads the scripts in `package.json`.
+
+Confirmed in the mentor's review (2026-12-22):
+
+- **A page on another port could send a run.** While the `Origin` port was not checked, a page served from `127.0.0.1:9999` sent a multipart `POST /api/runs` with a `no-cors` fetch, without a preflight, and the run was listed; `curl` with that `Origin` got 201. The `Origin` must now match `Host` (section 6).
