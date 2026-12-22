@@ -187,15 +187,21 @@ function testdiffCommand(bin, base) {
   return `${bin} --base ${base}`;
 }
 
+/** @param {string} directory */
+function requireDirectory(directory) {
+  if (!existsSync(directory) || !statSync(directory).isDirectory()) {
+    throw invalid(`--screenshots is not a directory: ${directory}`);
+  }
+}
+
 /**
- * Reads the images now, so what is sent is exactly what was checked.
+ * Reads the images after the checks, because a check may make them, and
+ * images read before could be stale evidence of an older run.
  * @param {string} directory
  * @returns {Screenshot[]}
  */
 function collectScreenshots(directory) {
-  if (!existsSync(directory) || !statSync(directory).isDirectory()) {
-    throw invalid(`--screenshots is not a directory: ${directory}`);
-  }
+  requireDirectory(directory);
   const files = readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
     .filter((entry) => SCREENSHOT_EXTENSION.test(entry.name))
@@ -490,10 +496,29 @@ function summary(checks, options, testdiff, screenshotCount, runUrl) {
   ].join("\n");
 }
 
+/**
+ * @param {string | undefined} directory
+ * @returns {Screenshot[]}
+ */
+function readScreenshotsAfterChecks(directory) {
+  if (directory === undefined) {
+    return [];
+  }
+  try {
+    return collectScreenshots(directory);
+  } catch (error) {
+    if (!(error instanceof Failure)) {
+      throw error;
+    }
+    throw invalid(`${error.message} after the checks ran; nothing was sent`);
+  }
+}
+
 async function main() {
   const options = parseOptions(process.argv.slice(2));
-  const screenshots =
-    options.screenshots === undefined ? [] : collectScreenshots(options.screenshots);
+  if (options.screenshots !== undefined) {
+    requireDirectory(options.screenshots);
+  }
   const repository = readRepository();
   await probeBoard(options.url);
   /** @type {Check[]} */
@@ -507,6 +532,7 @@ async function main() {
     checks.push(testdiff.check);
   }
   recheckRepository(repository);
+  const screenshots = readScreenshotsAfterChecks(options.screenshots);
   const run = {
     repo: options.repo,
     branch: repository.branch,

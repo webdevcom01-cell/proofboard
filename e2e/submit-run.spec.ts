@@ -194,6 +194,7 @@ test("sends checks, the testdiff report and the images of a clean branch", async
   writeFileSync(path.join(directory, "shots", "b.PNG"), PNG_1X1);
   writeFileSync(path.join(directory, "shots", ".DS_Store"), "not an image");
   writeFileSync(path.join(directory, "shots", "notes.txt"), "not an image");
+  writeFileSync(path.join(directory, "shots", "._b.png"), "not an image");
   const prUrl = "https://github.com/example/repo/pull/1";
 
   const result = await runScript(directory, [
@@ -206,28 +207,37 @@ test("sends checks, the testdiff report and the images of a clean branch", async
       "killed=kill -9 $$",
       // Ends only because stdin is closed.
       "stdin=cat",
+      // The images are read after the checks, so one a check makes is sent.
+      `image=node -e "require('node:fs').writeFileSync('shots/c.png', Buffer.from('${PNG_1X1.toString("base64")}', 'base64'))"`,
     ),
   ]);
 
   const lines = expectSent(result);
   expect(lines.slice(0, 3)).toEqual([
-    "checks: 2 passed, 2 failed",
+    "checks: 3 passed, 2 failed",
     "testdiff: 1 findings, 0 allowed",
-    "screenshots: 1",
+    "screenshots: 2",
   ]);
   await page.goto(lines[3] ?? "");
   await expect(page.locator("dl.run-facts code")).toHaveText(git(directory, ["rev-parse", "HEAD"]));
   await expect(page.locator("dl.run-facts dd").nth(1)).toHaveText("main");
   await expect(page.getByRole("link", { name: prUrl })).toHaveAttribute("href", prUrl);
-  await expect(page.locator("li.check h3")).toHaveText(["order", "exit", "killed", "stdin"]);
+  await expect(page.locator("li.check h3")).toHaveText([
+    "order",
+    "exit",
+    "killed",
+    "stdin",
+    "image",
+  ]);
   await expect(page.locator("li.check > p > span")).toHaveText([
     "passed",
     "failed",
     "failed",
     "passed",
+    "passed",
   ]);
   expect((await checkOutputs(page))[0]).toBe("out1\nerr1\nout2\nerr2\n");
-  await expect(page.locator("figcaption")).toHaveText(["b.PNG"]);
+  await expect(page.locator("figcaption")).toHaveText(["b.PNG", "c.png"]);
 });
 
 test("cuts each output to 65536 UTF-8 bytes after decoding, never inside a character", async ({
@@ -334,16 +344,10 @@ test("turns a testdiff that cannot report into a failed check", async ({ page, b
 test("refuses invalid arguments before any check runs", async ({ page, baseURL }) => {
   const url = boardUrl(baseURL);
   const directory = makeRepository();
-  const many = path.join(directory, "shots", "many");
-  mkdirSync(many);
-  for (let index = 0; index < 21; index += 1) {
-    writeFileSync(path.join(many, `${String(index).padStart(2, "0")}.png`), PNG_1X1);
-  }
   const fiftyChecks = Array.from({ length: 49 }, (_, index) => `c${index}=true`);
   const cases: { readonly repo: string; readonly args: readonly string[] }[] = [
     // The last --title wins.
     { repo: "e2e-submit-early-title", args: ["--title", "t".repeat(201)] },
-    { repo: "e2e-submit-early-images", args: ["--screenshots", "shots/many"] },
     { repo: "e2e-submit-early-folder", args: ["--screenshots", "shots/missing"] },
     { repo: "e2e-submit-early-check", args: ["--check", "no separator"] },
     { repo: "e2e-submit-early-option", args: ["--no-such-option", "x"] },
@@ -364,6 +368,26 @@ test("refuses invalid arguments before any check runs", async ({ page, baseURL }
     expect(existsSync(path.join(directory, "shots", "ran"))).toBe(false);
     await expectNothingListed(page, repo);
   }
+});
+
+test("refuses more than 20 images after the checks and sends nothing", async ({
+  page,
+  baseURL,
+}) => {
+  const directory = makeRepository();
+  for (let index = 0; index < 21; index += 1) {
+    writeFileSync(path.join(directory, "shots", `${String(index).padStart(2, "0")}.png`), PNG_1X1);
+  }
+
+  const result = await runScript(directory, [
+    ...runArguments(boardUrl(baseURL), "e2e-submit-many-images"),
+    ...["--screenshots", "shots"],
+    ...checkArguments("unit=true"),
+  ]);
+
+  expectFailure(result, 2);
+  expect(result.stderr).toContain("nothing was sent");
+  await expectNothingListed(page, "e2e-submit-many-images");
 });
 
 test("refuses a repository that is not clean, on a branch, or a repository at all", async ({
