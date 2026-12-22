@@ -8,7 +8,11 @@
   "files": {
     "includes": ["**", "!**/*.md"]
   },
-  "plugins": ["./biome/no-testing-imports.grit"],
+  "plugins": [
+    "./biome/no-testing-imports.grit",
+    "./biome/client-imports.grit",
+    "./biome/use-client-file-name.grit"
+  ],
   "formatter": {
     "indentStyle": "space",
     "lineWidth": 100

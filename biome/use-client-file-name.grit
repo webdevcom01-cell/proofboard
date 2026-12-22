@@ -1,0 +1,9 @@
+language js
+
+// The client import rule finds client components by their file name, so a
+// use client directive anywhere else would escape it.
+JsDirective() as $directive where {
+  $filename <: not r".*\.client\.tsx",
+  $directive <: r"[\"']use client[\"'];?",
+  register_diagnostic(span=$directive, message="A file with the use client directive must be named *.client.tsx, so the client import rule applies to it.", severity="error")
+}

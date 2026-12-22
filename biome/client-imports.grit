@@ -1,0 +1,13 @@
+language js
+
+// A client component runs in the browser, and `next build` does not stop it
+// from importing server code (node:crypto, Buffer). Client files are named
+// *.client.tsx so this rule can find them.
+or {
+  JsModuleSource() as $source,
+  `import($source)`
+} where {
+  $filename <: r".*\.client\.tsx",
+  $source <: not r"[\"'](?:react|next/navigation|@/domain/note-rule)[\"']",
+  register_diagnostic(span=$source, message="A client component runs in the browser: it may import only react, next/navigation and @/domain/note-rule.", severity="error")
+}
