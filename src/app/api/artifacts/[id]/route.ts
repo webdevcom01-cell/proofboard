@@ -1,6 +1,7 @@
 import { findArtifact } from "@/db/artifacts";
 import { getDatabase } from "@/db/connection";
 import { isImageType } from "@/domain/screenshots";
+import { sha256Hex } from "@/domain/sha256";
 import { getDataDirectory, readArtifactFile } from "@/storage/artifacts";
 
 // Content-Length is not set: Next.js drops it from a route handler's response
@@ -50,6 +51,10 @@ export async function GET(
           `Artifact ${artifact.id} has ${bytes.byteLength} bytes on disk, but ${artifact.sizeBytes} are stored.`,
         ),
       );
+    }
+    // A changed byte keeps the size, so only the hash shows it.
+    if (sha256Hex(bytes) !== artifact.sha256) {
+      return internalError(new Error(`Artifact ${artifact.id} does not match its stored SHA-256.`));
     }
     return new Response(new Uint8Array(bytes), {
       status: 200,

@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import type { NewArtifact, NewRun } from "@/db/runs";
+import { sha256Hex } from "@/domain/sha256";
 import type { ArtifactFile } from "@/storage/artifacts";
 import type { Screenshot, Submission } from "./read-submission";
 
@@ -18,7 +18,7 @@ function toArtifactRow(screenshot: IdentifiedScreenshot): NewArtifact {
     originalName: screenshot.name,
     mimeType: screenshot.mimeType,
     sizeBytes: screenshot.bytes.byteLength,
-    sha256: createHash("sha256").update(screenshot.bytes).digest("hex"),
+    sha256: sha256Hex(screenshot.bytes),
   };
 }
 

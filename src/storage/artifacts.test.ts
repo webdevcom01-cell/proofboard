@@ -113,6 +113,15 @@ describe("writeRunArtifacts", () => {
     expect(pathExists(missing)).toBe(false);
   });
 
+  it("names the artifacts directory, not the run directory, for a missing data directory", () => {
+    const missing = path.join(root, "missing");
+
+    // The closing quote matters: the run directory path starts with the same text.
+    expect(() => writeRunArtifacts(missing, RUN_ID, sampleArtifacts())).toThrow(
+      `mkdir '${path.join(missing, "artifacts")}'`,
+    );
+  });
+
   it("throws for a run id that already has a directory and leaves its files untouched", () => {
     writeRunArtifacts(dataDirectory, RUN_ID, [artifact(PNG_ID, "image/png", "first")]);
     const before = listTree(root);
