@@ -31,7 +31,7 @@ Every page exports `export const dynamic = "force-dynamic"`, so it renders on ev
 
 | Module | Holds | May import |
 |---|---|---|
-| `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check. No I/O | Nothing from the other three |
+| `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check, the SHA-256 of bytes. No I/O | Nothing from the other three |
 | `db` | Schema, queries, including superseded in the list query. The only module that imports `better-sqlite3` | `domain` |
 | `storage` | Artifact files: writing a run's images, reading one image, and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
@@ -302,6 +302,8 @@ Sets `status`, `decision_note` and `decided_at`, overwriting any previous decisi
 
 Looks the artifact up by id in the database and builds the file path from the stored run id, artifact id and type. The id from the request is used only as a SQL parameter; no part of the path comes from the request. `storage` checks both stored ids as lowercase UUIDs before it builds the path (section 4, safety rule 2).
 
+The file must have the stored `size_bytes`, then its SHA-256 must equal the stored `sha256`. The size is checked first, because its log message is more precise; a changed byte keeps the size, so only the hash shows it. Ingest and this handler compute the hash with the same function in `domain` (`src/domain/sha256.ts`, a file of its own, so a client component that imports another `domain` file never pulls in `node:crypto`).
+
 A found artifact returns 200 with the exact stored bytes and these headers:
 
 | Header | Value | Why |
@@ -322,6 +324,7 @@ A found artifact returns 200 with the exact stored bytes and these headers:
 | The stored `mime_type` is not PNG, JPEG or WebP; the disk is not touched | 500 | `{ "error": { "code": "internal" } }` |
 | The file is missing | 500 | `{ "error": { "code": "internal" } }` |
 | The file size differs from the stored `size_bytes` | 500 | `{ "error": { "code": "internal" } }` |
+| The file has the stored size, but its SHA-256 differs from the stored `sha256` | 500 | `{ "error": { "code": "internal" } }` |
 | The data directory is missing or not configured; it is not created | 500 | `{ "error": { "code": "internal" } }` |
 
 The reason for a 500 is logged on the server; the body never carries it.
@@ -413,7 +416,7 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs.
 - **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
@@ -423,8 +426,10 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
   - a foreign `Host` is rejected on GET and POST; a foreign `Origin` is rejected; no `Origin` passes; a local `Origin` on another port passes;
   - the artifact response carries the exact bytes, the detected type and all five headers of section 5, for each image type, for a file sent with a wrong declared type, and for each image of one run and of another run;
   - an unknown artifact id, `..`, `../../proofboard.db`, an empty id, a real id with an extension and a real id in uppercase answer 404;
-  - a missing file, a shortened file, an unknown stored `mime_type` (logged as that type, not as a missing file) and a missing data directory (not created) answer 500 without a path in the body;
+  - a missing file, a shorter or longer file, a file of the stored size with one changed byte (logged as not matching its stored SHA-256), an unknown stored `mime_type` (logged as that type, not as a missing file) and a missing data directory (not created) answer 500 without a path in the body;
   - `storage` rejects every unsafe run id and artifact id when reading, with the UUID error;
+  - for a missing data directory, the `storage` write error names `<dataDirectory>/artifacts`, the first directory that could not be created, not the run directory below it;
+  - when a file write fails and removing the run directory fails too, `storage` throws an `AggregateError` with the write error, then the removal error;
   - the artifact route module exports only `GET`;
   - the decision handler enforces R11 and overwrites a previous decision.
 
