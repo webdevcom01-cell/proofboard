@@ -227,6 +227,24 @@ describe("GET /api/artifacts/[id]: internal", () => {
     );
   });
 
+  it("answers 500 when one byte of the file changed and its size did not", async () => {
+    const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const bytes = imageBytes(PNG, 12);
+    const stored = await submitImage(bytes);
+    const lastIndex = bytes.length - 1;
+    const changed = Uint8Array.from(bytes, (value, index) =>
+      index === lastIndex ? value ^ 0xff : value,
+    );
+    writeTestFile(stored.filePath, changed);
+
+    await expectInternalError(stored.id);
+
+    expect(logError).toHaveBeenCalledOnce();
+    expect(String(logError.mock.calls[0]?.[1])).toContain(
+      `Artifact ${stored.id} does not match its stored SHA-256.`,
+    );
+  });
+
   it("answers 500 for an unknown mime_type and logs the type, not a missing file", async () => {
     const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const stored = await submitImage(imageBytes(PNG, 10));
