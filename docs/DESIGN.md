@@ -31,7 +31,7 @@ Every page exports `export const dynamic = "force-dynamic"`, so it renders on ev
 
 | Module | Holds | May import |
 |---|---|---|
-| `domain` | Types, input validation, the list filter, the note rule, the readable view of a stored `testdiff` report, image type detection, the local-request check, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
+| `domain` | Types, input validation, the list filter, the note rule, the readable view of a stored `testdiff` report, image type detection, the local-request check, the check that a URL path decodes, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
 | `db` | Schema, queries, including superseded in the list and run queries. The only module that imports `better-sqlite3` | `domain` |
 | `storage` | Artifact files: writing a run's images, reading one image, and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
@@ -166,6 +166,7 @@ type CheckInput = {
 
 - The `run` part may be sent as text or as a file.
 - Strings are stored as sent: nothing is trimmed or normalised, except `commitSha`, which is lowercased.
+- Text that is not valid UTF-8, and a lone surrogate sent as a JSON `\u` escape, are stored with U+FFFD (`�`) in their place and are not rejected, so one bad byte in a command's output does not lose the whole run. This applies to the run, its checks and the decision note (section 5).
 - `null` is invalid for an optional field; leave the field out instead.
 - Unknown JSON fields are ignored.
 - "Characters" in the limits below means the JavaScript string `length` (UTF-16 code units).
@@ -408,6 +409,8 @@ A failed check returns 403.
 
 The decision is the function `isLocalRequest(host, origin)` in `domain`; `proxy.ts` only calls it. Both are tested.
 
+After the access checks, the proxy answers 404 `{ "error": { "code": "not_found" } }` to a URL path that does not decode, such as `/runs/%zz`, because Next.js would answer 500 before any route runs. So a foreign `Host` or `Origin` still gets 403 whatever the path. The check is `isDecodablePath` in `domain`. A query string is not checked, because Next.js handles it.
+
 ## 7. Verifier script
 
 `scripts/submit-run.mjs`: Node, no imports outside the Node standard library, configured only by command-line arguments. Proof Board uses it for its own runs.
@@ -461,7 +464,7 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) for both decisions with no report, 0 findings, only allowed entries, a failed check, a finding, both, and an unreadable report, the decision input (every error message, 2000 and 2001 characters, `pending`, a note kept exactly as sent, a blank note as no note, an unknown field, and a body that is not an object), `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) for both decisions with no report, 0 findings, only allowed entries, a failed check, a finding, both, and an unreadable report, the decision input (every error message, 2000 and 2001 characters, `pending`, a note kept exactly as sent, a blank note as no note, an unknown field, and a body that is not an object), `isLocalRequest`, `isDecodablePath` (valid escapes, `%25` and an encoded `..%2F` accepted; a lone `%`, `%zz`, a cut escape and bytes that are not UTF-8 rejected), the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
 - **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
@@ -469,6 +472,8 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
   - a file with an image `Content-Type` but other content is rejected;
   - a `testdiff` report for another commit, without `allowed`, or with another `schemaVersion` is rejected;
   - a foreign `Host` is rejected on GET and POST; a foreign `Origin` is rejected; no `Origin` passes; a local `Origin` on another port passes;
+  - a local request for a path that does not decode answers 404 `not_found`, the same path with a foreign `Host` answers 403, and a path with a valid escape continues;
+  - a `run` part sent as a file with an invalid byte in `outputTail` and a lone surrogate escape in the title is stored with U+FFFD in both places;
   - the artifact response carries the exact bytes, the detected type and all five headers of section 5, for each image type, for a file sent with a wrong declared type, and for each image of one run and of another run;
   - an unknown artifact id, `..`, `../../proofboard.db`, an empty id, a real id with an extension and a real id in uppercase answer 404;
   - a missing file, a shorter or longer file, a file of the stored size with one changed byte (logged as not matching its stored SHA-256), an unknown stored `mime_type` (logged as that type, not as a missing file) and a missing data directory (not created) answer 500 without a path in the body;
@@ -476,7 +481,7 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
   - for a missing data directory, the `storage` write error names `<dataDirectory>/artifacts`, the first directory that could not be created, not the run directory below it;
   - when a file write fails and removing the run directory fails too, `storage` throws an `AggregateError` with the write error, then the removal error;
   - the artifact route module exports only `GET`;
-  - the decision handler changes exactly the three decision columns of that run, compared over all rows of `runs`, `checks` and `artifacts` with a second run on the board; a second decision replaces the first, with a new time and without the old note; an approval without a note is rejected for a failed check, a finding and an unreadable report, changes nothing, and succeeds with a note; a skipped check, allowed entries and a failed check of another run need no note; `needs-fix` without a note or with only whitespace is rejected and leaves the earlier decision as it was; a superseded run can be decided; `text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`, `application/json-patch+json` and a missing media type are rejected and change nothing, `Application/JSON; charset=utf-8` is accepted; an empty body and broken JSON are `invalid_json`; an unknown id, an empty id and a real id in uppercase answer 404 and change nothing; the body is checked before the run and the run before the note rule; a missing data directory answers 500 without a path in the body, is logged and is not created;
+  - the decision handler changes exactly the three decision columns of that run, compared over all rows of `runs`, `checks` and `artifacts` with a second run on the board; a second decision replaces the first, with a new time and without the old note; an approval without a note is rejected for a failed check, a finding and an unreadable report, changes nothing, and succeeds with a note; a skipped check, allowed entries and a failed check of another run need no note; `needs-fix` without a note or with only whitespace is rejected and leaves the earlier decision as it was; a superseded run can be decided; `text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`, `application/json-patch+json` and a missing media type are rejected and change nothing, `Application/JSON; charset=utf-8` is accepted; an empty body and broken JSON are `invalid_json`; an unknown id, an empty id and a real id in uppercase answer 404 and change nothing; the body is checked before the run and the run before the note rule; a missing data directory answers 500 without a path in the body, is logged and is not created; a note with a lone surrogate escape is stored with U+FFFD in its place;
   - the decision route module exports only `POST`.
 
 ### Playwright `/verify`
@@ -490,6 +495,8 @@ Runs against the production build on its own port, bound to `127.0.0.1`, with a 
 `e2e/testdiff-report.spec.ts`: a real testdiff v0.2.0 report shows all seven kinds, both reasons and both sources; a run without a report and one with 0 findings show different sentences and no entry headings; an unknown kind shows its raw JSON; `"a b"` and `"a  b"`, and the paths `a b.ts` and `a  b.ts`, differ in the rendered text, and a 3000-character value without spaces does not widen the page.
 
 `e2e/decision.spec.ts`: each test uses a `repo` of its own and filters the list by it, because all specs share one database. A run approved through the API leaves the default list and is listed under `status=approved`. A page served from `127.0.0.1` on another port tries to approve a run with `fetch`, as `application/json` and as `text/plain`: both fetches fail in the page and the run is still pending in the list. The result is judged by the list, because Playwright does not report these blocked responses. A decision with a foreign `Host`, and one with a foreign `Origin`, answer 403 and the run stays pending.
+
+`e2e/request-path.spec.ts`: `GET` `/runs/%zz`, `/runs/%E0%A4%A`, `/api/artifacts/%FF` and `/%`, and a valid decision sent to `/api/runs/%zz/decision`, answer 404 `not_found` as JSON; `/runs/%zz` with a foreign `Host` answers 403. It is the test that shows Next.js no longer answers 500, because Vitest calls the proxy directly and never reaches Next.js.
 
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
 

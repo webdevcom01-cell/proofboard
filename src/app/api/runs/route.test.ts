@@ -170,6 +170,32 @@ describe("POST /api/runs: created", () => {
   });
 });
 
+describe("POST /api/runs: text that is not valid UTF-8", () => {
+  it("stores an invalid byte and a lone surrogate escape as U+FFFD", async () => {
+    const run = {
+      ...validRun(),
+      title: "a<SURROGATE>b",
+      checks: [{ name: "test", status: "passed", command: "npm test", outputTail: "x<BYTE>y" }],
+    };
+    // The escape is written into the JSON text itself, and the byte goes in
+    // after encoding, so neither is repaired before the handler reads the part.
+    const json = JSON.stringify(run).replace("<SURROGATE>", String.raw`\ud800`);
+    const [beforeByte = "", afterByte = ""] = json.split("<BYTE>");
+    const encoder = new TextEncoder();
+    const file = new File(
+      [encoder.encode(beforeByte), new Uint8Array([0xff]), encoder.encode(afterByte)],
+      "run.json",
+      { type: "application/json" },
+    );
+
+    const response = await POST(multipartRequest([["run", file]]));
+
+    expect(response.status).toBe(201);
+    expect(rows("runs")).toEqual([expect.objectContaining({ title: "a\uFFFDb" })]);
+    expect(rows("checks")).toEqual([expect.objectContaining({ output_tail: "x\uFFFDy" })]);
+  });
+});
+
 describe("POST /api/runs: invalid_request", () => {
   const notMultipart = "Send the request as multipart/form-data.";
 

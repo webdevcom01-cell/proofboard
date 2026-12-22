@@ -3,8 +3,12 @@ import * as proxyModule from "./proxy";
 
 const { proxy } = proxyModule;
 
-function buildRequest(method: string, headers: Record<string, string>): Request {
-  const request = new Request("http://127.0.0.1:3000/api/runs", { method, headers });
+function buildRequest(
+  method: string,
+  headers: Record<string, string>,
+  pathname = "/api/runs",
+): Request {
+  const request = new Request(`http://127.0.0.1:3000${pathname}`, { method, headers });
   // A runtime that dropped a header would make the 403 tests pass for the
   // wrong reason, so every header must survive construction.
   for (const [name, value] of Object.entries(headers)) {
@@ -48,6 +52,30 @@ describe("proxy", () => {
 
     expect(response?.headers.get("content-type")).toBe("application/json");
     expect(await response?.text()).toBe('{"error":{"code":"forbidden"}}');
+  });
+
+  it("answers 404 not_found to a local request for a path that does not decode", async () => {
+    const request = buildRequest("GET", { host: "localhost:3000" }, "/runs/%zz");
+    expect(new URL(request.url).pathname).toBe("/runs/%zz");
+
+    const response = proxy(request);
+
+    expect(response?.status).toBe(404);
+    expect(response?.headers.get("content-type")).toBe("application/json");
+    expect(await response?.text()).toBe('{"error":{"code":"not_found"}}');
+  });
+
+  it("answers 403 to a foreign Host before it checks the path", () => {
+    const response = proxy(buildRequest("GET", { host: "evil.com" }, "/runs/%zz"));
+
+    expect(response?.status).toBe(403);
+  });
+
+  it("lets a local request for a path with a valid escape continue", () => {
+    const request = buildRequest("GET", { host: "localhost:3000" }, "/runs/a%20b");
+    expect(new URL(request.url).pathname).toBe("/runs/a%20b");
+
+    expect(proxy(request)).toBeUndefined();
   });
 
   it("exports only the proxy function, so no matcher narrows its coverage", () => {
