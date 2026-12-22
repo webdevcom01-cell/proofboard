@@ -116,11 +116,20 @@ function fakeReport(count: number): Record<string, unknown> {
   return { schemaVersion: 1, head: { commit: "a".repeat(40) }, findings, allowed: [] };
 }
 
+/**
+ * The environment of the script and of the checks it runs, without `NO_COLOR`
+ * and `FORCE_COLOR`: when both are set, Node prints a warning on stderr in
+ * every process, and the outputs the tests compare change. Node leaves out
+ * a variable whose value is `undefined`.
+ */
+const SCRIPT_ENV = { ...process.env, NO_COLOR: undefined, FORCE_COLOR: undefined };
+
 /** Async, so a fake board served from this process can still answer. */
 function runScript(directory: string, args: readonly string[]): Promise<ScriptResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SCRIPT, ...args], {
       cwd: directory,
+      env: SCRIPT_ENV,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -261,9 +270,11 @@ test("cuts each output to 65536 UTF-8 bytes after decoding, never inside a chara
   await page.goto(lines[3] ?? "");
   const outputs = (await checkOutputs(page)).map((output) => output ?? "");
   expect(outputs).toHaveLength(4);
-  for (const output of outputs) {
-    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(65536);
-  }
+  // The longest tail that starts on a character boundary: 65536 bytes, or 65535
+  // when the text is made of 3-byte characters (U+FFFD and €).
+  expect(outputs.map((output) => Buffer.byteLength(output, "utf8"))).toEqual([
+    65536, 65535, 65536, 65535,
+  ]);
   const [big, invalid, emoji, euro] = outputs;
   expect(big?.endsWith("xč")).toBe(true);
   expect(invalid).toMatch(/^\uFFFD+$/);
@@ -307,6 +318,21 @@ test("turns a testdiff that cannot report into a failed check", async ({ page, b
     `#!/usr/bin/env node\nprocess.stdout.write("not json");\n`,
   );
   const tooLarge = commitExecutable(directory, "too-large.mjs", fakeTestdiffSource(30000, 0));
+  const nullReport = commitExecutable(
+    directory,
+    "null-report.mjs",
+    `#!/usr/bin/env node\nprocess.stdout.write("null");\n`,
+  );
+  const nextVersion = commitExecutable(
+    directory,
+    "next-version.mjs",
+    `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ schemaVersion: 2, head: { commit: "x" }, findings: [], allowed: [] }));\n`,
+  );
+  const stdoutOnly = commitExecutable(
+    directory,
+    "stdout-only.mjs",
+    `#!/usr/bin/env node\nprocess.stdout.write("broken on stdout");\nprocess.exitCode = 2;\n`,
+  );
   const cases = [
     { repo: "e2e-submit-testdiff-ref", base: "no-such-ref", bin: TESTDIFF_BIN, says: "bad-ref" },
     {
@@ -317,6 +343,24 @@ test("turns a testdiff that cannot report into a failed check", async ({ page, b
     },
     { repo: "e2e-submit-testdiff-not-json", base: "base", bin: notJson, says: "not JSON" },
     { repo: "e2e-submit-testdiff-too-large", base: "base", bin: tooLarge, says: "1048576" },
+    {
+      repo: "e2e-submit-testdiff-null",
+      base: "base",
+      bin: nullReport,
+      says: "it is not an object",
+    },
+    {
+      repo: "e2e-submit-testdiff-next-version",
+      base: "base",
+      bin: nextVersion,
+      says: "schemaVersion is not 1",
+    },
+    {
+      repo: "e2e-submit-testdiff-stdout-only",
+      base: "base",
+      bin: stdoutOnly,
+      says: "broken on stdout",
+    },
   ];
 
   for (const { repo, base, bin, says } of cases) {
@@ -399,12 +443,21 @@ test("refuses a repository that is not clean, on a branch, or a repository at al
   writeFileSync(path.join(dirty, "a.test.ts"), BASE_TEST);
   const detached = makeRepository();
   git(detached, ["checkout", "-q", "--detach"]);
+  // HEAD and the branch still read, but `git status` fails and prints nothing on stdout.
+  const brokenIndex = makeRepository();
+  writeFileSync(path.join(brokenIndex, ".git", "index"), "not an index");
   // `marker`: a check that must not run; `afterChecks`: refused by the re-check.
   const cases = [
     { repo: "e2e-submit-repo-dirty", directory: dirty, check: MARKER_CHECK, afterChecks: false },
     {
       repo: "e2e-submit-repo-detached",
       directory: detached,
+      check: MARKER_CHECK,
+      afterChecks: false,
+    },
+    {
+      repo: "e2e-submit-repo-broken-index",
+      directory: brokenIndex,
       check: MARKER_CHECK,
       afterChecks: false,
     },

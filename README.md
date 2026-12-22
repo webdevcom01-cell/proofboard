@@ -43,7 +43,7 @@ node ~/Projects/proofboard-board/scripts/submit-run.mjs \
 
 - Each `--check "name=command"` runs in the current folder, through the shell. A failing check is evidence, not an error: the run is still sent.
 - `--base` runs `testdiff` against that ref. The script finds it in `node_modules/.bin`, then on `PATH`; `--testdiff-bin` points to another one.
-- `--screenshots` sends the PNG, JPEG and WebP images of that folder, read after the checks, so a check may create them. Keep the folder outside the repository or ignored by git.
+- `--screenshots` sends the PNG, JPEG and WebP images of that folder, read after the checks, so a check may create them. Keep the folder outside the repository or ignored by git. Every image in it is sent, also one left from an earlier run, so empty the folder before each run (for example `rm -rf shots && mkdir shots`); otherwise a check that fails before it takes new screenshots sends the old ones.
 - `--pr-url` links the pull request.
 - The script refuses uncommitted changes and a detached HEAD, and checks its arguments before any check runs.
 

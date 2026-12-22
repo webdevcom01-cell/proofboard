@@ -69,11 +69,20 @@ function makeRepository(): string {
   return directory;
 }
 
+/**
+ * The environment of the script and of the checks it runs, without `NO_COLOR`
+ * and `FORCE_COLOR`: when both are set, Node prints a warning on stderr in
+ * every process, and the outputs the tests compare change. Node leaves out
+ * a variable whose value is `undefined`.
+ */
+const SCRIPT_ENV = { ...process.env, NO_COLOR: undefined, FORCE_COLOR: undefined };
+
 /** Async, so the test process stays responsive while the script runs. */
 function runScript(directory: string, args: readonly string[]): Promise<ScriptResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SCRIPT, ...args], {
       cwd: directory,
+      env: SCRIPT_ENV,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
