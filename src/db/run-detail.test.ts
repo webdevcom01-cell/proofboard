@@ -208,7 +208,7 @@ describe("findRunDetail: superseded (R3)", () => {
   it("does not mark a decided run", () => {
     seedRun("decided", { createdAt: "2026-12-22T10:00:00.000Z" });
     seedRun("newer", { createdAt: "2026-12-22T10:01:00.000Z" });
-    // The decision endpoint comes in Slice 7.
+    // Set with SQL: only the status matters here.
     database.prepare("UPDATE runs SET status = 'approved' WHERE id = ?").run("decided");
 
     expect(findRunDetail(database, "decided")?.status).toBe("approved");

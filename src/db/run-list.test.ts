@@ -31,7 +31,7 @@ function createdAt(minute: number): string {
 
 /** Inserts in the given order, so a later seed has the larger rowid. */
 function seed(...runs: readonly SeedRun[]): void {
-  // Decided runs are set up with SQL: the decision endpoint comes in Slice 7.
+  // Decided runs are set up with SQL, so each seed only names its status.
   const decide = database.prepare("UPDATE runs SET status = ?, decided_at = ? WHERE id = ?");
   for (const run of runs) {
     insertRun(database, {

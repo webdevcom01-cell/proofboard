@@ -241,7 +241,7 @@ test("filters by repo and status and keeps both selected", async ({ page, reques
   await expect(runRows(page)).toHaveCount(1);
   await expect(runRows(page).getByRole("cell").nth(3)).toHaveText("Run of A");
 
-  // Every run is pending: the decision endpoint comes in Slice 7.
+  // This run is still pending.
   await status.selectOption("approved");
   await apply.click();
 
