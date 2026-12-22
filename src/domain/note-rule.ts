@@ -34,3 +34,8 @@ export function isNoteRequired(decision: Decision, evidence: DecisionEvidence): 
       return false;
   }
 }
+
+/** R11: an approval that needed a note is shown as an override. */
+export function isOverride(status: RunStatus, evidence: DecisionEvidence): boolean {
+  return status === "approved" && isNoteRequired("approved", evidence);
+}

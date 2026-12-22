@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DecisionEvidence, isNoteRequired, MAX_NOTE_LENGTH } from "./note-rule";
+import { type DecisionEvidence, isNoteRequired, isOverride, MAX_NOTE_LENGTH } from "./note-rule";
 
 const CASES: readonly (readonly [string, DecisionEvidence, boolean])[] = [
   ["no report", { failedChecks: 0, testdiff: { kind: "not-submitted" } }, false],
@@ -30,6 +30,20 @@ describe("isNoteRequired", () => {
 
   it.each(CASES)("applies the note rule to an approval with %s", (_case, evidence, expected) => {
     expect(isNoteRequired("approved", evidence)).toBe(expected);
+  });
+});
+
+describe("isOverride", () => {
+  it.each(CASES)("is the note rule for an approved run with %s", (_case, evidence, expected) => {
+    expect(isOverride("approved", evidence)).toBe(expected);
+  });
+
+  it.each(CASES)("is false for a needs-fix run with %s", (_case, evidence) => {
+    expect(isOverride("needs-fix", evidence)).toBe(false);
+  });
+
+  it.each(CASES)("is false for a pending run with %s", (_case, evidence) => {
+    expect(isOverride("pending", evidence)).toBe(false);
   });
 });
 

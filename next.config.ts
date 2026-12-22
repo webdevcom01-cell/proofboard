@@ -13,6 +13,13 @@ const nextConfig: NextConfig = {
     // 1 MB testdiff report) come to about 231 MB.
     proxyClientMaxBodySize: "256mb",
   },
+  // No page may be shown in a frame of another site, so a hidden frame cannot
+  // trick a click on a decision button. X-Frame-Options and not a
+  // Content-Security-Policy frame-ancestors: a CSP set here replaces the
+  // artifact route's own `default-src 'none'; sandbox` (measured on Next.js 16.5.3).
+  headers() {
+    return [{ source: "/:path*", headers: [{ key: "X-Frame-Options", value: "DENY" }] }];
+  },
 };
 
 export default nextConfig;

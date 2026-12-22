@@ -31,7 +31,7 @@ Every page exports `export const dynamic = "force-dynamic"`, so it renders on ev
 
 | Module | Holds | May import |
 |---|---|---|
-| `domain` | Types, input validation, the list filter, the note rule, the readable view of a stored `testdiff` report, image type detection, the local-request check, the check that a URL path decodes, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
+| `domain` | Types, input validation, the list filter, the note rule and the override label, the readable view of a stored `testdiff` report, image type detection, the local-request check, the check that a URL path decodes, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
 | `db` | Schema, queries, including superseded in the list and run queries. The only module that imports `better-sqlite3` | `domain` |
 | `storage` | Artifact files: writing a run's images, reading one image, and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
@@ -44,6 +44,8 @@ The rule is configured per layer through Biome `overrides`:
 - `options.patterns` restricts the imports between modules.
 
 `src/testing` holds test-only helpers, such as the temporary data directory that the database and handler tests use. It is outside the four modules and is the one exception to the `node:fs` rule; only tests import it. The Biome plugin `biome/no-testing-imports.grit` enforces that: an import of `testing` from any file other than `*.test.ts` or `*.test.tsx` is an error. It is a plugin and not one more `noRestrictedImports` override, because a later override replaces the options of the earlier ones and would silently disable the layer boundaries.
+
+A client component, a file with the `"use client"` directive, is named `*.client.tsx` and may import only `react`, `next/navigation` and `@/domain/note-rule`. Two Biome plugins enforce it: `biome/client-imports.grit` reports any other import source, static or dynamic, in a `*.client.tsx` file, and `biome/use-client-file-name.grit` reports a `"use client"` directive in a file with any other name, so no client component escapes the first rule. The name means nothing to Next.js; it only lets the rule find client files. The rule exists because the build does not catch the mistake: `next build` passes when a client component imports `node:crypto` or `Buffer` code (section 10), and that code would then be sent to the browser. They are plugins for the same reason as `no-testing-imports.grit`.
 
 `db` and `storage` are the only modules that read `process.env`. Each reads `PROOFBOARD_DATA_DIR` itself and passes the value to one pure function in `domain`, `parseDataDirectory`, which returns a `Result`; `domain` never reads the environment.
 
@@ -360,7 +362,8 @@ The reason for a 500 is logged on the server; the body never carries it.
 - A missing, empty or repeated `repo` means all repos. Otherwise `repo` is an exact match.
 - The repo filter offers the distinct `repo` values of existing runs. A `repo` without runs stays selected above the "No runs match these filters." message.
 - Newest first, by `(created_at, rowid)` (section 3). At most 100 rows, no pagination.
-- A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, and the superseded label.
+- A row shows: repo, branch, short SHA, title, number of failed checks, number of `findings` and `allowed`, number of screenshots, status, the `override` label, and the superseded label.
+- The `override` label sits next to an `approved` status when the approval needed a note under R11 (`isOverride` in `src/domain/note-rule.ts`, from the row's failed checks and `testdiff` counts).
 - When the run has no `testdiff` report, the `findings` and `allowed` cells show "—", not 0 (R5).
 - When the stored report cannot be read in the expected shape, both cells show "?". Each of the two cases has a `title` that explains it.
 - The number of screenshots sits between "Allowed" and "Status". A run without screenshots shows 0.
@@ -374,10 +377,18 @@ The run is read by `findRunDetail` in `db`. The id from the URL is only a SQL pa
 In this order:
 
 1. A link "All runs" to `/`, then the title as the only `h1`.
-2. Repo, branch, the full commit SHA, the pull request link when present (`rel="noreferrer"`), the submission time as `2026-12-22 01:02:03 UTC` in a `<time>` element, the status, and the superseded label as in the list.
+2. Repo, branch, the full commit SHA, the pull request link when present (`rel="noreferrer"`), the submission time as `2026-12-22 01:02:03 UTC` in a `<time>` element, the status, the `override` label as in the list, and the superseded label as in the list.
 3. **Checks**, in submission order: name, status (`failed` in the failed style), the duration when present (0 is present), the command, and the output in a `<details>`, open for a failed check and closed for the others. Without an output nothing is shown; an empty output shows "The output is empty.". Skipped checks are always shown (R12).
 4. **testdiff**: one sentence for "not submitted", "cannot be read", or the number of `findings` and `allowed` (R5). Below it, an unreadable report shows its stored text; a readable one shows every finding under "Findings", in the failed style, then every allowed entry under "Allowed" (R12), each in report order with its kind as a heading. A heading without entries is not shown.
 5. **Screenshots**, in submission order, served by `GET /api/artifacts/[id]`: loaded lazily, linked to the original, with the original name as `alt` and as a caption. Without images, a sentence says so.
+6. **Decision**: "No decision yet." for a pending run; otherwise "Decided" with the time in a `<time>` element and "Note" with the note in a `<pre>`, exactly as stored, or "No note.". Then the decision form, `src/app/runs/[id]/decision-form.client.tsx`:
+   - A textarea labelled "Note", at most 2000 characters, starting with the current decision's note.
+   - One sentence below it: "A note is required to approve this run: it has <reasons>." or "A note is optional to approve this run.", then "A note is always required for needs fix." The reasons, joined with ", ": `1 failed check` or `<n> failed checks`, `1 testdiff finding` or `<n> testdiff findings`, and `a testdiff report that cannot be read`.
+   - Two submit buttons, "Approve" and "Needs fix", disabled while a request is in flight.
+   - Before sending, a blank note where `isNoteRequired` asks for one shows "Approve: a note is required." or "Needs fix: a note is required." and sends nothing.
+   - Otherwise it sends `POST /api/runs/<id>/decision` as `application/json` with `{ status, note }` and refreshes the page on success. A failure shows the response's `error.message`, else "The decision was not saved (<code>).", else "The decision was not saved (HTTP <status>)."; a request that gets no answer shows "The decision was not saved: the board did not answer." The note stays in the field after every failure. The error is shown in an element with `role="alert"` inside the form.
+
+The run query also returns the decision note and time when present, and the evidence of the note rule: the count of this run's failed checks and the summary of the stored report.
 
 Durations: below 1000 ms `999 ms`; below one minute one decimal, cut and not rounded (59999 ms is `59.9 s`); otherwise `1 min 5 s`.
 
@@ -391,10 +402,6 @@ The `testdiff` view is built in `domain` by `viewTestdiff`, from the stored text
 
 Every submitted value is plain React text, as sent: no `dangerouslySetInnerHTML`, and terminal color codes are not removed. Commands and outputs keep their line breaks and wrap; long values and wide images never make the page wider than the window.
 
-Still to come:
-
-- Slice 7, the decision form. An approval that needed a note under R11 is labelled as an override.
-
 ## 6. Access control without authentication (R13)
 
 Three measures replace authentication. Rate limiting is left out on purpose: the only client is on the same machine.
@@ -406,6 +413,8 @@ Three measures replace authentication. Rate limiting is left out on purpose: the
 Both headers are matched strictly, as whole strings: `localhost` or `127.0.0.1` with an optional port, and nothing else. So `[::1]`, a `Host` with a trailing slash, and an `Origin` of `null` or with a trailing slash are rejected, and the `Origin` scheme must be `http` or `https`.
 
 A failed check returns 403.
+
+Every response, including the proxy's 403 and 404 and the not-found page, carries `X-Frame-Options: DENY`, set for `/:path*` by `headers()` in `next.config.ts`. So no page of the board can be shown in a frame of another site, and a hidden frame cannot trick a click on a decision button. It is not a `Content-Security-Policy` with `frame-ancestors`: a CSP set in `next.config.ts` replaces the artifact route's own `default-src 'none'; sandbox` (section 10).
 
 The decision is the function `isLocalRequest(host, origin)` in `domain`; `proxy.ts` only calls it. Both are tested.
 
@@ -464,8 +473,8 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) for both decisions with no report, 0 findings, only allowed entries, a failed check, a finding, both, and an unreadable report, the decision input (every error message, 2000 and 2001 characters, `pending`, a note kept exactly as sent, a blank note as no note, an unknown field, and a body that is not an object), `isLocalRequest`, `isDecodablePath` (valid escapes, `%25` and an encoded `..%2F` accepted; a lone `%`, `%zz`, a cut escape and bytes that are not UTF-8 rejected), the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
-- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) for both decisions with no report, 0 findings, only allowed entries, a failed check, a finding, both, and an unreadable report, `isOverride` (the note rule for `approved` in each of those cases, never for `needs-fix` or `pending`), the decision input (every error message, 2000 and 2001 characters, `pending`, a note kept exactly as sent, a blank note as no note, an unknown field, and a body that is not an object), `isLocalRequest`, `isDecodablePath` (valid escapes, `%25` and an encoded `..%2F` accepted; a lone `%`, `%zz`, a cut escape and bytes that are not UTF-8 rejected), the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
+- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails. The decision fields: a note returned exactly as stored, with leading spaces and a line break, and its time; no note for a decision without one; neither field for a pending run. The `evidence`: only this run's failed checks count, not skipped checks or another run's failed check, and an unreadable report reads as `unreadable`.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
   - a forced file-write failure and a forced database failure each leave no row and no `artifacts/<runId>/`;
@@ -496,6 +505,8 @@ Runs against the production build on its own port, bound to `127.0.0.1`, with a 
 
 `e2e/decision.spec.ts`: each test uses a `repo` of its own and filters the list by it, because all specs share one database. A run approved through the API leaves the default list and is listed under `status=approved`. A page served from `127.0.0.1` on another port tries to approve a run with `fetch`, as `application/json` and as `text/plain`: both fetches fail in the page and the run is still pending in the list. The result is judged by the list, because Playwright does not report these blocked responses. A decision with a foreign `Host`, and one with a foreign `Origin`, answer 403 and the run stays pending.
 
+`e2e/decision-form.spec.ts`: each test uses a `repo` of its own. A run that needs no note says so and is approved without one, shows "No note." and is listed under `status=approved` without `override`. A run with a failed check and 2 findings names both in the sentence, refuses an approval without a note without sending a `POST`, and with a note reads `approved override` on its page and in the list. A `needs-fix` note with leading spaces, a tab and double spaces is shown exactly as typed, also after a reload. A decision answered with 500 `internal` (through `page.route`) shows "The decision was not saved (internal).", keeps the note and the `pending` status, and enables the buttons again. While a decision is held in flight (through `page.route`), both buttons are disabled; once it is answered they are enabled again. A run opened from the filtered list and approved is gone from the list after the browser's Back. A page served from `127.0.0.1` on another port cannot show the run page in an `<iframe>`. The run page answers with `X-Frame-Options: DENY`, and an artifact keeps exactly `Content-Security-Policy: default-src 'none'; sandbox` and has `X-Frame-Options: DENY` too; this is the only test that sees the config's headers together with the route's. The proxy's 404 for `/runs/%zz`, its 403 for a foreign `Host` and the not-found page of an unknown run each carry exactly one `X-Frame-Options: DENY` (section 6).
+
 `e2e/request-path.spec.ts`: `GET` `/runs/%zz`, `/runs/%E0%A4%A`, `/api/artifacts/%FF` and `/%`, and a valid decision sent to `/api/runs/%zz/decision`, answer 404 `not_found` as JSON; `/runs/%zz` with a foreign `Host` answers 403. It is the test that shows Next.js no longer answers 500, because Vitest calls the proxy directly and never reaches Next.js.
 
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
@@ -524,3 +535,8 @@ Confirmed in Slice 5A (2026-12-22):
 Confirmed in Slice 6A (2026-12-22):
 
 - **Build without the variable, with the run page.** With `PROOFBOARD_DATA_DIR` unset, `next build` passes and lists `/runs/[id]` as a dynamic route.
+
+Confirmed in Slice 7B (2026-12-22):
+
+- **The build does not guard the client boundary.** With Next.js 16.5.3, `next build` passes when a client component imports `@/domain/sha256` (`node:crypto`) or `@/domain/testdiff-report` (`Buffer`). That is why the two plugins in section 2 exist.
+- **A CSP in `next.config.ts` replaces the route's.** Measured on a copy of `main`: a `Content-Security-Policy` set in `next.config.ts` replaces the artifact route's `default-src 'none'; sandbox`, and every existing test still passes. That is why frames are refused with `X-Frame-Options` (section 6).

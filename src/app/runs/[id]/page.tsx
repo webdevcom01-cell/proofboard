@@ -8,6 +8,8 @@ import {
   type ScreenshotDetail,
 } from "@/db/run-detail";
 import { formatDuration, formatUtcTime } from "@/domain/format";
+import { isOverride } from "@/domain/note-rule";
+import { DecisionForm } from "./decision-form.client";
 import { TestdiffReport } from "./testdiff-report";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +45,13 @@ function RunFacts({ run }: { readonly run: RunDetail }): JSX.Element {
       <dt>Status</dt>
       <dd>
         {run.status}
+        {/* R11: an approval that needed a note. */}
+        {isOverride(run.status, run.evidence) && (
+          <>
+            {" "}
+            <span className="override">override</span>
+          </>
+        )}
         {/* R3: a label next to the status, as in the list, not a fourth status. */}
         {run.superseded && (
           <>
@@ -116,6 +125,27 @@ function Screenshots({
   );
 }
 
+/** The current decision (R10), then the form that replaces it. */
+function Decision({ run }: { readonly run: RunDetail }): JSX.Element {
+  return (
+    <>
+      {run.decidedAt === undefined ? (
+        <p>No decision yet.</p>
+      ) : (
+        <dl className="run-facts">
+          <dt>Decided</dt>
+          <dd>
+            <time dateTime={run.decidedAt}>{formatUtcTime(run.decidedAt)}</time>
+          </dd>
+          <dt>Note</dt>
+          <dd>{run.decisionNote === undefined ? "No note." : <pre>{run.decisionNote}</pre>}</dd>
+        </dl>
+      )}
+      <DecisionForm runId={run.id} evidence={run.evidence} note={run.decisionNote ?? ""} />
+    </>
+  );
+}
+
 // Typed by hand and not with the generated `PageProps`: CI runs the typecheck
 // before the build, when `.next/types` does not exist yet.
 export default async function RunPage({
@@ -145,6 +175,8 @@ export default async function RunPage({
       <TestdiffReport testdiff={run.testdiff} />
       <h2>Screenshots</h2>
       <Screenshots screenshots={run.screenshots} />
+      <h2>Decision</h2>
+      <Decision run={run} />
     </main>
   );
 }
