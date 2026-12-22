@@ -35,7 +35,8 @@ td {
 }
 
 td code,
-.superseded {
+.superseded,
+.override {
   white-space: nowrap;
 }
 
@@ -104,4 +105,21 @@ td code,
   border-radius: 0.25rem;
   color: #555;
   font-size: 0.85em;
+}
+
+.override {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  border: 1px solid #b35900;
+  border-radius: 0.25rem;
+  color: #8a4500;
+  font-size: 0.85em;
+}
+
+.decision-form textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  min-height: 6rem;
 }

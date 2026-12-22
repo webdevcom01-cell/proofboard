@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import { getDatabase } from "@/db/connection";
 import { listRepos, listRuns, type RunListItem } from "@/db/run-list";
+import { isOverride } from "@/domain/note-rule";
 import {
   parseRunFilter,
   type RawSearchParams,
@@ -102,6 +103,13 @@ function RunRow({ run }: { readonly run: RunListItem }): JSX.Element {
       <td className="count">{run.screenshots}</td>
       <td>
         {run.status}
+        {/* R11: an approval that needed a note; the row carries the same evidence. */}
+        {isOverride(run.status, run) && (
+          <>
+            {" "}
+            <span className="override">override</span>
+          </>
+        )}
         {/* R3: a label next to the status, not a fourth status. */}
         {run.superseded && (
           <>
