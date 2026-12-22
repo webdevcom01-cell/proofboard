@@ -1,6 +1,7 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
 const NO_RUNS_MESSAGE = "No runs match these filters.";
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 type Submission = {
   readonly repo: string;
@@ -13,6 +14,8 @@ type Submission = {
     readonly findings: readonly unknown[];
     readonly allowed: readonly unknown[];
   };
+  /** The number of PNG screenshots to send. */
+  readonly screenshots?: number;
 };
 
 /** Data reaches the board only through the real ingest endpoint. */
@@ -34,7 +37,13 @@ async function submitRun(request: APIRequestContext, submission: Submission): Pr
       ...submission.testdiff,
     },
   };
-  const response = await request.post("/api/runs", { multipart: { run: JSON.stringify(run) } });
+  const form = new FormData();
+  form.append("run", JSON.stringify(run));
+  for (let index = 0; index < (submission.screenshots ?? 0); index += 1) {
+    const image = new Uint8Array([...PNG_SIGNATURE, index]);
+    form.append("screenshot", new File([image], `shot-${index}.png`, { type: "image/png" }));
+  }
+  const response = await request.post("/api/runs", { multipart: form });
   expect(response.status()).toBe(201);
 }
 
@@ -42,7 +51,7 @@ function runRows(page: Page): Locator {
   return page.locator("tbody tr");
 }
 
-// testdiff-allow: the list gained the Findings and Allowed columns
+// testdiff-allow: the list gained the Screenshots column
 test("lists runs submitted after the build, newest first", async ({ page, request }) => {
   await submitRun(request, {
     repo: "e2e-order",
@@ -67,6 +76,7 @@ test("lists runs submitted after the build, newest first", async ({ page, reques
     "Failed checks",
     "Findings",
     "Allowed",
+    "Screenshots",
     "Status",
   ]);
   await expect(runRows(page).nth(0).getByRole("cell")).toHaveText([
@@ -77,6 +87,7 @@ test("lists runs submitted after the build, newest first", async ({ page, reques
     "0",
     "—",
     "—",
+    "0",
     "pending",
   ]);
   await expect(runRows(page).nth(1).getByRole("cell")).toHaveText([
@@ -87,6 +98,7 @@ test("lists runs submitted after the build, newest first", async ({ page, reques
     "0",
     "—",
     "—",
+    "0",
     "pending",
   ]);
 });
@@ -105,10 +117,10 @@ test("labels the older pending run of a branch as superseded, not the newest", a
   const newest = runRows(page).nth(0);
   const older = runRows(page).nth(1);
   await expect(newest.getByRole("cell").nth(3)).toHaveText("Second attempt");
-  await expect(newest.getByRole("cell").nth(7)).toHaveText("pending");
+  await expect(newest.getByRole("cell").nth(8)).toHaveText("pending");
   await expect(newest.getByText("superseded", { exact: true })).toHaveCount(0);
   await expect(older.getByRole("cell").nth(3)).toHaveText("First attempt");
-  await expect(older.getByRole("cell").nth(7)).toHaveText("pending superseded");
+  await expect(older.getByRole("cell").nth(8)).toHaveText("pending superseded");
   await expect(older.getByText("superseded", { exact: true })).toBeVisible();
 });
 
@@ -178,6 +190,23 @@ test("shows testdiff counts, and a dash when no report was submitted", async ({
     "title",
     "No testdiff report was submitted with this run",
   );
+});
+
+test("counts the screenshots of each run, including 0", async ({ page, request }) => {
+  const branch = { repo: "e2e-screenshots", title: "Run" };
+  await submitRun(request, { ...branch, branch: "feat/none", shaDigit: "f" });
+  await submitRun(request, { ...branch, branch: "feat/two", shaDigit: "0", screenshots: 2 });
+
+  await page.goto("/?repo=e2e-screenshots");
+
+  await expect(runRows(page)).toHaveCount(2);
+  const two = runRows(page).nth(0).getByRole("cell");
+  const none = runRows(page).nth(1).getByRole("cell");
+  await expect(two.nth(1)).toHaveText("feat/two");
+  await expect(two.nth(7)).toHaveText("2");
+  await expect(two.nth(7)).toHaveClass("count");
+  await expect(none.nth(1)).toHaveText("feat/none");
+  await expect(none.nth(7)).toHaveText("0");
 });
 
 test("filters by repo and status and keeps both selected", async ({ page, request }) => {

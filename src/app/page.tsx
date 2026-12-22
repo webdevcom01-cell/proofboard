@@ -96,6 +96,7 @@ function RunRow({ run }: { readonly run: RunListItem }): JSX.Element {
       <td>{run.title}</td>
       <td className={run.failedChecks > 0 ? "count failed" : "count"}>{run.failedChecks}</td>
       <TestdiffCells testdiff={run.testdiff} />
+      <td className="count">{run.screenshots}</td>
       <td>
         {run.status}
         {/* R3: a label next to the status, not a fourth status. */}
@@ -127,6 +128,9 @@ function RunTable({ runs }: { readonly runs: readonly RunListItem[] }): JSX.Elem
           </th>
           <th scope="col" className="count">
             Allowed
+          </th>
+          <th scope="col" className="count">
+            Screenshots
           </th>
           <th scope="col">Status</th>
         </tr>

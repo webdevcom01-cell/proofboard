@@ -7,10 +7,11 @@ const nextConfig: NextConfig = {
   agentRules: false,
   experimental: {
     agentUpgrade: false,
-    // The default of 10 MB would cut a valid run: 50 checks with a full
-    // `outputTail` can reach about 20 MB, because JSON escapes a control
-    // character as 6 bytes.
-    proxyClientMaxBodySize: "32mb",
+    // The default of 10 MB would cut a valid submission: 20 screenshots of
+    // 10 MiB each plus a run of about 21 MB (50 checks with a full
+    // `outputTail`, where JSON escapes a control character as 6 bytes, and a
+    // 1 MB testdiff report) come to about 231 MB.
+    proxyClientMaxBodySize: "256mb",
   },
 };
 
