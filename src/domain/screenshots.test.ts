@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkScreenshotFiles,
   detectImageType,
+  isImageType,
   parseScreenshotContent,
   type ScreenshotFile,
 } from "./screenshots";
@@ -108,4 +109,17 @@ describe("checkScreenshotFiles", () => {
       error: "screenshot[2]: the file name must not be blank",
     });
   });
+});
+
+describe("isImageType", () => {
+  it.each(["image/png", "image/jpeg", "image/webp"])("accepts %j", (value) => {
+    expect(isImageType(value)).toBe(true);
+  });
+
+  it.each(["", "text/html", "image/svg+xml", "image/gif", "IMAGE/PNG", "image/png "])(
+    "rejects %j",
+    (value) => {
+      expect(isImageType(value)).toBe(false);
+    },
+  );
 });
