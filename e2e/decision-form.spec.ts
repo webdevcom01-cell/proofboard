@@ -62,6 +62,11 @@ function formAlert(page: Page): Locator {
   return decisionForm(page).getByRole("alert");
 }
 
+/** The confirmation of a saved decision, inside the form. */
+function formStatus(page: Page): Locator {
+  return decisionForm(page).getByRole("status");
+}
+
 function runStatus(page: Page): Locator {
   return page
     .locator(".run-facts dt", { hasText: /^Status$/ })
@@ -157,10 +162,54 @@ test("keeps the note and the status when the decision fails", async ({ page, req
   await decisionForm(page).getByRole("button", { name: "Needs fix" }).click();
 
   await expect(formAlert(page)).toHaveText("The decision was not saved (internal).");
+  await expect(formStatus(page)).toHaveText("");
   await expect(page.getByLabel("Note")).toHaveValue("Keep this note.");
   await expect(runStatus(page)).toHaveText("pending");
   await expect(decisionForm(page).getByRole("button", { name: "Approve" })).toBeEnabled();
   await expect(decisionForm(page).getByRole("button", { name: "Needs fix" })).toBeEnabled();
+});
+
+test("confirms each saved decision next to the buttons", async ({ page, request }) => {
+  const id = await submitRun(request, "e2e-form-confirm");
+  await page.goto(`/runs/${id}`);
+  await expect(formStatus(page)).toHaveText("");
+
+  await decisionForm(page).getByRole("button", { name: "Approve" }).click();
+
+  await expect(formStatus(page)).toHaveText("The decision was saved: approved.");
+  await expect(runStatus(page)).toHaveText("approved");
+
+  await page.getByLabel("Note").fill("The output is wrong after all.");
+  await decisionForm(page).getByRole("button", { name: "Needs fix" }).click();
+
+  await expect(formStatus(page)).toHaveText("The decision was saved: needs fix.");
+  await expect(runStatus(page)).toHaveText("needs-fix");
+
+  // A later decision that fails takes the confirmation away.
+  await page.route("**/api/runs/*/decision", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: '{"error":{"code":"internal"}}',
+    }),
+  );
+  await decisionForm(page).getByRole("button", { name: "Approve" }).click();
+
+  await expect(formAlert(page)).toHaveText("The decision was not saved (internal).");
+  await expect(formStatus(page)).toHaveText("");
+  await expect(runStatus(page)).toHaveText("needs-fix");
+});
+
+test("empties a note of only spaces once it is saved as no note", async ({ page, request }) => {
+  const id = await submitRun(request, "e2e-form-blank-note");
+  await page.goto(`/runs/${id}`);
+
+  await page.getByLabel("Note").fill("   ");
+  await decisionForm(page).getByRole("button", { name: "Approve" }).click();
+
+  await expect(formStatus(page)).toHaveText("The decision was saved: approved.");
+  await expect(decisionFacts(page)).toContainText("No note.");
+  await expect(page.getByLabel("Note")).toHaveValue("");
 });
 
 test("the list no longer shows an approved run after Back", async ({ page, request }) => {

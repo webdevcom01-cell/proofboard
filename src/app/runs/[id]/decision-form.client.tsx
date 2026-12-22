@@ -16,6 +16,11 @@ const DECISION_LABELS: Record<Decision, string> = {
   "needs-fix": "Needs fix",
 };
 
+const SAVED_MESSAGES: Record<Decision, string> = {
+  approved: "The decision was saved: approved.",
+  "needs-fix": "The decision was saved: needs fix.",
+};
+
 function countOf(count: number, singular: string, plural: string): string {
   return count === 1 ? `1 ${singular}` : `${count} ${plural}`;
 }
@@ -86,6 +91,7 @@ export function DecisionForm({
   const router = useRouter();
   const [note, setNote] = useState(initialNote);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function sendDecision(status: Decision): Promise<void> {
@@ -97,6 +103,11 @@ export function DecisionForm({
         body: JSON.stringify({ status, note }),
       });
       if (response.ok) {
+        // The server stores a blank note as no note, so the field shows none either.
+        if (note.trim() === "") {
+          setNote("");
+        }
+        setSaved(SAVED_MESSAGES[status]);
         router.refresh();
       } else {
         setError(await failureMessage(response));
@@ -114,6 +125,7 @@ export function DecisionForm({
     if (status === undefined) {
       return;
     }
+    setSaved("");
     // The same rule as the server's, checked first so a missing note costs no request.
     if (note.trim() === "" && isNoteRequired(status, evidence)) {
       setError(`${DECISION_LABELS[status]}: a note is required.`);
@@ -135,6 +147,8 @@ export function DecisionForm({
       <p>{noteRuleSentence(evidence)}</p>
       {/* Next.js adds its own route announcer with role="alert"; this one is inside the form. */}
       <p role="alert">{error}</p>
+      {/* Next to the buttons, where the eye is after a click. */}
+      <p role="status">{saved}</p>
       <button type="submit" value="approved" disabled={isSubmitting}>
         {DECISION_LABELS.approved}
       </button>{" "}
