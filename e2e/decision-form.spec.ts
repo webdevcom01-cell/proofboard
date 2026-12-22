@@ -230,3 +230,42 @@ test("pages and artifacts forbid frames, and artifacts keep their own policy", a
   expect(headerValues(headers, "content-security-policy")).toEqual(["default-src 'none'; sandbox"]);
   expect(headerValues(headers, "x-frame-options")).toEqual(["DENY"]);
 });
+
+test("disables both buttons while the decision is being sent", async ({ page, request }) => {
+  const id = await submitRun(request, "e2e-form-in-flight");
+  let releaseDecision: () => void = () => {};
+  const decisionReleased = new Promise<void>((resolve) => {
+    releaseDecision = resolve;
+  });
+  await page.route("**/api/runs/*/decision", async (route) => {
+    await decisionReleased;
+    await route.continue();
+  });
+  await page.goto(`/runs/${id}`);
+  const approve = decisionForm(page).getByRole("button", { name: "Approve" });
+  const needsFix = decisionForm(page).getByRole("button", { name: "Needs fix" });
+
+  await approve.click();
+
+  await expect(approve).toBeDisabled();
+  await expect(needsFix).toBeDisabled();
+  releaseDecision();
+  await expect(approve).toBeEnabled();
+  await expect(runStatus(page)).toHaveText("approved");
+});
+
+test("the proxy's 403 and 404 and the not-found page forbid frames too", async ({ request }) => {
+  const responses = [
+    { status: 404, response: await request.get("/runs/%zz") },
+    { status: 403, response: await request.get("/", { headers: { Host: "evil.com" } }) },
+    {
+      status: 404,
+      response: await request.get("/runs/00000000-0000-4000-8000-000000000000"),
+    },
+  ];
+
+  for (const { status, response } of responses) {
+    expect(response.status()).toBe(status);
+    expect(headerValues(response.headersArray(), "x-frame-options")).toEqual(["DENY"]);
+  }
+});
