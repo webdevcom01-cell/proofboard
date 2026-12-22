@@ -33,7 +33,7 @@ Every page exports `export const dynamic = "force-dynamic"`, so it renders on ev
 |---|---|---|
 | `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check. No I/O | Nothing from the other three |
 | `db` | Schema, queries, including superseded in the list query. The only module that imports `better-sqlite3` | `domain` |
-| `storage` | Artifact files: writing a run's images and removing a run's directory. The only module that imports `node:fs` | `domain` |
+| `storage` | Artifact files: writing a run's images, reading one image, and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
 
 `style.noRestrictedImports` enforces: `better-sqlite3` only in `db`, the file system modules only in `storage`, and `domain` imports none of the others. Pages and route handlers reach the database and the disk only through `db` and `storage`.
@@ -243,7 +243,7 @@ A run without screenshots does not touch the file system: no `artifacts` directo
 Safety rules for the files:
 
 1. **The app never creates `PROOFBOARD_DATA_DIR`,** not even indirectly. `artifacts` and `artifacts/<runId>` are created one level at a time with a plain `mkdir`, never recursively. An existing `artifacts` is fine; an existing `artifacts/<runId>` is an error. Otherwise a typo in the path would start an empty board in a new place and still answer 201.
-2. **Every `storage` function checks that the run and artifact ids are lowercase UUIDs** before it builds a path, for writing and for removing. An empty id or `..` would otherwise point at `artifacts` or the data directory, and removing it would remove the images of every run.
+2. **Every `storage` function checks that the run and artifact ids are lowercase UUIDs** before it builds a path, for writing, reading and removing. An empty id or `..` would otherwise point at `artifacts` or the data directory, and removing it would remove the images of every run.
 3. **Only the directory this submission created is removed:** `artifacts/<runId>`, never `artifacts` or the data directory.
 
 A process killed between steps 7 and 8 leaves files without a run. They are harmless and v0.1 has no cleaner.
@@ -300,7 +300,31 @@ Sets `status`, `decision_note` and `decided_at`, overwriting any previous decisi
 
 ### `GET /api/artifacts/[id]`
 
-Looks the artifact up by id in the database and builds the file path from the stored run id, artifact id and type. No part of the path comes from the request. Responds with the stored `mime_type` as `Content-Type` and `X-Content-Type-Options: nosniff`. 404 for an unknown id.
+Looks the artifact up by id in the database and builds the file path from the stored run id, artifact id and type. The id from the request is used only as a SQL parameter; no part of the path comes from the request. `storage` checks both stored ids as lowercase UUIDs before it builds the path (section 4, safety rule 2).
+
+A found artifact returns 200 with the exact stored bytes and these headers:
+
+| Header | Value | Why |
+|---|---|---|
+| `Content-Type` | The stored `mime_type` | The type detected at ingest (R8), never the declared one |
+| `X-Content-Type-Options` | `nosniff` | The browser must not guess another type from the bytes |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` | Opened directly, the response runs no script and loads nothing |
+| `Cross-Origin-Resource-Policy` | `same-origin` | A page of another origin, including another port on `127.0.0.1`, cannot embed the image. The `Origin` check (section 6) does not cover this, because a browser sends no `Origin` with an image request |
+| `Cache-Control` | `private, no-store` | Evidence of a run is not kept in a cache |
+
+`Content-Length` is not set. Next.js 16.5.3 removes it from a route handler's response in `next/dist/server/send-response.js` and answers with chunked encoding.
+
+| Case | Status | Body |
+|---|---|---|
+| Found | 200 | The image |
+| Unknown id, including any id that is not a lowercase UUID, an id with an extension and an id in uppercase | 404 | `{ "error": { "code": "not_found" } }` |
+| Not a local request | 403 | `{ "error": { "code": "forbidden" } }` |
+| The stored `mime_type` is not PNG, JPEG or WebP; the disk is not touched | 500 | `{ "error": { "code": "internal" } }` |
+| The file is missing | 500 | `{ "error": { "code": "internal" } }` |
+| The file size differs from the stored `size_bytes` | 500 | `{ "error": { "code": "internal" } }` |
+| The data directory is missing or not configured; it is not created | 500 | `{ "error": { "code": "internal" } }` |
+
+The reason for a 500 is logged on the server; the body never carries it.
 
 ### Run list (`/`)
 
@@ -397,12 +421,18 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
   - a file with an image `Content-Type` but other content is rejected;
   - a `testdiff` report for another commit, without `allowed`, or with another `schemaVersion` is rejected;
   - a foreign `Host` is rejected on GET and POST; a foreign `Origin` is rejected; no `Origin` passes; a local `Origin` on another port passes;
-  - the artifact response carries `nosniff` and the detected type;
+  - the artifact response carries the exact bytes, the detected type and all five headers of section 5, for each image type, for a file sent with a wrong declared type, and for each image of one run and of another run;
+  - an unknown artifact id, `..`, `../../proofboard.db`, an empty id, a real id with an extension and a real id in uppercase answer 404;
+  - a missing file, a shortened file, an unknown stored `mime_type` (logged as that type, not as a missing file) and a missing data directory (not created) answer 500 without a path in the body;
+  - `storage` rejects every unsafe run id and artifact id when reading, with the UUID error;
+  - the artifact route module exports only `GET`;
   - the decision handler enforces R11 and overwrites a previous decision.
 
 ### Playwright `/verify`
 
 Runs against the production build on its own port, bound to `127.0.0.1`, with a temporary `PROOFBOARD_DATA_DIR` and `reuseExistingServer: false`. Data is created only through the real `POST /api/runs`, never by writing to the database.
+
+`e2e/artifacts.spec.ts`: an image sent through `POST /api/runs` loads in a page of the board; a page served from another origin (`127.0.0.1` on another port) cannot show it; a request for it with a foreign `Host` gets 403. No screen shows the artifact id yet, so the tests read it from the file name in `artifacts/<runId>/`.
 
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
 

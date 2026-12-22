@@ -5,7 +5,14 @@ export const MAX_SCREENSHOTS = 20;
 export const MAX_SCREENSHOT_BYTES = 10485760;
 const MAX_NAME_LENGTH = 255;
 
-export type ImageType = "image/png" | "image/jpeg" | "image/webp";
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+
+export type ImageType = (typeof IMAGE_TYPES)[number];
+
+/** A stored `mime_type` is a plain string; only these three may be served. */
+export function isImageType(value: string): value is ImageType {
+  return (IMAGE_TYPES as readonly string[]).includes(value);
+}
 
 /** What is known about a screenshot part before its content is read. */
 export interface ScreenshotFile {

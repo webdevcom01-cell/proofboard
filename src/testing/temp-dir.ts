@@ -32,6 +32,10 @@ export function writeTestFile(target: string, content: string | Uint8Array): voi
   writeFileSync(target, content);
 }
 
+export function removeTestFile(target: string): void {
+  rmSync(target);
+}
+
 export function readTestFile(target: string): Buffer {
   return readFileSync(target);
 }
