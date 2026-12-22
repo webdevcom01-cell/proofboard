@@ -213,6 +213,20 @@ describe("GET /api/artifacts/[id]: internal", () => {
     );
   });
 
+  it("answers 500 when the file is longer than the stored size", async () => {
+    const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const bytes = imageBytes(PNG, 11);
+    const stored = await submitImage(bytes);
+    writeTestFile(stored.filePath, Uint8Array.from([...bytes, 0]));
+
+    await expectInternalError(stored.id);
+
+    expect(logError).toHaveBeenCalledOnce();
+    expect(String(logError.mock.calls[0]?.[1])).toContain(
+      `${bytes.length + 1} bytes on disk, but ${bytes.length} are stored`,
+    );
+  });
+
   it("answers 500 for an unknown mime_type and logs the type, not a missing file", async () => {
     const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const stored = await submitImage(imageBytes(PNG, 10));
