@@ -11,7 +11,7 @@ const REPO = "e2e-flow";
 // A run of a second repo, so the list has a row the repo filter must hide.
 const OTHER_REPO = "e2e-flow-other";
 const TITLE = "Flow run from the verifier script";
-const OTHER_TITLE = "Flow run of another repo";
+const OTHER_TITLE = "Flow: second repository";
 const NOTE = "The unit failure and the deleted test are expected here.";
 
 // A valid 1x1 PNG.
