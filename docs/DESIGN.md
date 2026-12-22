@@ -431,8 +431,7 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs.
-- **Domain:** the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
 - **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
