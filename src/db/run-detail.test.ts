@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTempDirectory, removeTempDirectory } from "@/testing/temp-dir";
 import { type DatabaseConnection, openDatabase } from "./connection";
+import { saveDecision } from "./decisions";
 import { findRunDetail } from "./run-detail";
 import { insertRun, type NewArtifact, type NewCheck, type NewRun } from "./runs";
 
@@ -82,6 +83,10 @@ describe("findRunDetail: fields", () => {
       prUrl: "https://github.com/o/r/pull/1",
       status: "pending",
       createdAt: "2026-12-22T01:02:03.456Z",
+      evidence: {
+        failedChecks: 1,
+        testdiff: { kind: "reported", findings: 2, allowed: 1 },
+      },
       superseded: false,
       testdiff: {
         kind: "reported",
@@ -165,6 +170,72 @@ describe("findRunDetail: fields", () => {
       expect(findRunDetail(database, id)).toBeUndefined();
     },
   );
+});
+
+describe("findRunDetail: decision", () => {
+  it("returns the note exactly as stored and the time of a decided run", () => {
+    seedRun("run-1");
+    const note = "  Fix the test:\n\tit  waits too long ";
+    saveDecision(database, "run-1", {
+      status: "needs-fix",
+      note,
+      decidedAt: "2026-12-22T05:06:07.890Z",
+    });
+
+    const run = findRunDetail(database, "run-1");
+
+    expect(run?.status).toBe("needs-fix");
+    expect(run?.decisionNote).toBe(note);
+    expect(run?.decidedAt).toBe("2026-12-22T05:06:07.890Z");
+  });
+
+  it("has no note for a decision without one", () => {
+    seedRun("run-1");
+    saveDecision(database, "run-1", { status: "approved", decidedAt: "2026-12-22T05:06:07.890Z" });
+
+    const run = findRunDetail(database, "run-1");
+
+    expect(run?.decidedAt).toBe("2026-12-22T05:06:07.890Z");
+    expect(run).not.toHaveProperty("decisionNote");
+  });
+
+  it("has neither a note nor a time for a pending run", () => {
+    seedRun("run-1");
+
+    const run = findRunDetail(database, "run-1");
+
+    expect(run).not.toHaveProperty("decisionNote");
+    expect(run).not.toHaveProperty("decidedAt");
+  });
+});
+
+describe("findRunDetail: evidence", () => {
+  it("counts only this run's failed checks", () => {
+    seedRun("mine", {
+      checks: [
+        check("mine-failed-1", { status: "failed" }),
+        check("mine-passed"),
+        check("mine-skipped", { status: "skipped" }),
+        check("mine-failed-2", { status: "failed" }),
+      ],
+    });
+    seedRun("other", { branch: "other", checks: [check("other-failed", { status: "failed" })] });
+
+    expect(findRunDetail(database, "mine")?.evidence).toEqual({
+      failedChecks: 2,
+      testdiff: { kind: "not-submitted" },
+    });
+  });
+
+  it("reads an unreadable stored report as unreadable", () => {
+    seedRun("run-1");
+    database.prepare("UPDATE runs SET testdiff = ? WHERE id = ?").run("{not json", "run-1");
+
+    expect(findRunDetail(database, "run-1")?.evidence).toEqual({
+      failedChecks: 0,
+      testdiff: { kind: "unreadable" },
+    });
+  });
 });
 
 describe("findRunDetail: order", () => {
