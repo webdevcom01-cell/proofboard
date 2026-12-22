@@ -399,12 +399,21 @@ test("refuses a repository that is not clean, on a branch, or a repository at al
   writeFileSync(path.join(dirty, "a.test.ts"), BASE_TEST);
   const detached = makeRepository();
   git(detached, ["checkout", "-q", "--detach"]);
+  // HEAD and the branch still read, but `git status` fails and prints nothing on stdout.
+  const brokenIndex = makeRepository();
+  writeFileSync(path.join(brokenIndex, ".git", "index"), "not an index");
   // `marker`: a check that must not run; `afterChecks`: refused by the re-check.
   const cases = [
     { repo: "e2e-submit-repo-dirty", directory: dirty, check: MARKER_CHECK, afterChecks: false },
     {
       repo: "e2e-submit-repo-detached",
       directory: detached,
+      check: MARKER_CHECK,
+      afterChecks: false,
+    },
+    {
+      repo: "e2e-submit-repo-broken-index",
+      directory: brokenIndex,
       check: MARKER_CHECK,
       afterChecks: false,
     },

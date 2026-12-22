@@ -247,8 +247,13 @@ function readRepository() {
   if (branch.output.length > NAME_LIMIT) {
     throw invalid(`the branch name must be at most ${NAME_LIMIT} characters`);
   }
-  // Ignored files do not count.
-  if (git(["status", "--porcelain"]).output !== "") {
+  // Ignored files do not count. A failed `git status` prints nothing on stdout,
+  // which must not read as a clean tree.
+  const status = git(["status", "--porcelain"]);
+  if (!status.ok) {
+    throw invalid("git status failed, so the work tree cannot be checked");
+  }
+  if (status.output !== "") {
     throw invalid("the work tree has uncommitted changes; commit them first");
   }
   return { commitSha: head.output, branch: branch.output };
