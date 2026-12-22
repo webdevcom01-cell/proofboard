@@ -41,6 +41,7 @@ async function submitRun(options: RunOptions = {}): Promise<string> {
     branch: options.branch ?? `feat/${crypto.randomUUID()}`,
     commitSha: COMMIT_SHA,
     title: "Decide a run",
+    prUrl: "https://github.com/webdevcom01-cell/proofboard/pull/1",
     checks: (options.checks ?? ["passed"]).map((status, index) => ({
       name: `check ${index}`,
       status,
@@ -124,7 +125,7 @@ afterEach(() => {
 
 describe("POST /api/runs/[id]/decision: saving", () => {
   it("changes exactly the three decision columns of that run", async () => {
-    const id = await submitRun();
+    const id = await submitRun({ testdiff: { findings: [], allowed: [] } });
     await submitRun();
     const before = snapshot();
 
