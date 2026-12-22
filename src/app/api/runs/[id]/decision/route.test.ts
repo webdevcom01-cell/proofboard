@@ -177,6 +177,15 @@ describe("POST /api/runs/[id]/decision: saving", () => {
     expect(decisionOf(spaced)?.decision_note).toBe(note);
   });
 
+  it("stores a lone surrogate escape in the note as U+FFFD", async () => {
+    const id = await submitRun();
+    const body = String.raw`{"status":"needs-fix","note":"a\ud800b"}`;
+
+    await expectOk(await decide(id, body), id, "needs-fix");
+
+    expect(decisionOf(id)?.decision_note).toBe("a\uFFFDb");
+  });
+
   it("decides a superseded run", async () => {
     const older = await submitRun({ branch: "feat/same" });
     await submitRun({ branch: "feat/same" });
