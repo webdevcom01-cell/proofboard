@@ -28,7 +28,7 @@ describe("isNoteRequired", () => {
     expect(isNoteRequired("needs-fix", evidence)).toBe(true);
   });
 
-  it.each(CASES)("for approved with %s answers %j", (_case, evidence, expected) => {
+  it.each(CASES)("applies the note rule to an approval with %s", (_case, evidence, expected) => {
     expect(isNoteRequired("approved", evidence)).toBe(expected);
   });
 });
