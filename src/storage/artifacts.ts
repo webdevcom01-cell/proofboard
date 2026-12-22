@@ -50,7 +50,12 @@ function writeFiles(runDirectory: string, artifacts: readonly ArtifactFile[]): v
     // The path depends on PROOFBOARD_DATA_DIR and is known only at run time, so
     // the build must not trace the whole project for it.
     const filePath = path.join(/*turbopackIgnore: true*/ runDirectory, fileName);
-    writeFileSync(filePath, artifact.bytes, { flag: "wx", flush: true });
+    writeFileSync(filePath, artifact.bytes, {
+      flag: "wx",
+      // Flushed before its row is inserted, so a crash is less likely to leave a
+      // row whose image is incomplete. No test can observe this.
+      flush: true,
+    });
   }
 }
 

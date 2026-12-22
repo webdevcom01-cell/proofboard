@@ -234,7 +234,7 @@ Rules for the `screenshot` parts:
 4. Read each screenshot and detect its type from its content.
 5. Any failure so far returns 400, and nothing has been written.
 6. Open the database. It is opened before any file is written, so a missing data directory or a broken database fails without leaving files behind.
-7. Generate the run id and the artifact ids, and write the files to `artifacts/<runId>/`. If a write fails, `storage` removes the run directory it created and the request returns 500.
+7. Generate the run id and the artifact ids, and write the files to `artifacts/<runId>/`. Each file is flushed to disk before the rows are inserted, so a crash is less likely to leave a row whose image is incomplete. If a write fails, `storage` removes the run directory it created and the request returns 500.
 8. In one transaction, insert the run, its checks and its artifact rows (`position` from 0 in submission order, name, detected type, size, SHA-256).
 9. If step 8 fails, remove `artifacts/<runId>/` and return 500. If that removal fails too, both errors are logged and the response stays 500 `internal`.
 
