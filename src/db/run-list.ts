@@ -1,6 +1,7 @@
 import type { RunFilter, RunStatus } from "@/domain/run-filter";
 import { summarizeTestdiff, type TestdiffSummary } from "@/domain/testdiff-report";
 import type { DatabaseConnection } from "./connection";
+import { SUPERSEDED_SQL } from "./superseded";
 
 export type RunListItem = {
   readonly id: string;
@@ -19,11 +20,8 @@ export type RunListItem = {
 
 const MAX_LISTED_RUNS = 100;
 
-// "Newer" compares (created_at, rowid): rowid breaks the tie between runs that
-// arrive in the same millisecond. The superseded subquery reads all runs, not
-// only the ones this query lists, so a filter or the limit cannot hide the
-// newer run. The testdiff counts are parsed in domain, not counted with SQLite
-// JSON functions: those fail on deep nesting that ingest accepts, and one such
+// The testdiff counts are parsed in domain, not counted with SQLite JSON
+// functions: those fail on deep nesting that ingest accepts, and one such
 // report would break the whole list.
 const LIST_RUNS_SQL = `
 SELECT
@@ -37,12 +35,7 @@ SELECT
     WHERE checks.run_id = run.id AND checks.status = 'failed') AS failedChecks,
   run.testdiff,
   (SELECT count(*) FROM artifacts WHERE artifacts.run_id = run.id) AS screenshots,
-  run.status = 'pending' AND EXISTS (
-    SELECT 1 FROM runs AS newer
-    WHERE newer.repo = run.repo
-      AND newer.branch = run.branch
-      AND (newer.created_at, newer.rowid) > (run.created_at, run.rowid)
-  ) AS superseded
+  ${SUPERSEDED_SQL} AS superseded
 FROM runs AS run
 WHERE (@status IS NULL OR run.status = @status)
   AND (@repo IS NULL OR run.repo = @repo)

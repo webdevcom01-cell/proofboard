@@ -27,7 +27,7 @@ One ingest endpoint, `POST /api/runs`, and one reference verifier script that us
 
 - **R1. A run is an immutable snapshot** of one verifier execution. Every submission creates a new run. Nothing updates a run's evidence afterwards.
 - **R2. A run identifies its subject** by `repo`, `branch`, full `commitSha` and `title`, with an optional `prUrl`.
-- **R3. Superseded is derived, never stored.** A `pending` run is shown as superseded when a newer run exists for the same `repo` and `branch`. It is a label in the list, not a fourth status.
+- **R3. Superseded is derived, never stored.** A `pending` run is shown as superseded when a newer run exists for the same `repo` and `branch`. It is a label in the list and on the run page, not a fourth status.
 
 ### Evidence
 

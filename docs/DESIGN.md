@@ -25,14 +25,14 @@ Checked against the Next.js 16.4.5 documentation on 2026-12-21:
 
 `cacheComponents: false`. This is a local app that always reads fresh data from SQLite, so nothing is cached or prerendered from the database.
 
-Every page exports `export const dynamic = "force-dynamic"`, so it renders on every request. Only `/` exists today; `/runs/[id]` (Slice 6) must export it as well. Checked against the Next.js 16.4.5 documentation on 2026-12-21: this route segment config is supported without Cache Components, and a route that exports it errors once `cacheComponents` is enabled, so the two settings go together. The production build in `/verify` proves it: a run submitted after the build must appear in the list.
+Every page exports `export const dynamic = "force-dynamic"`, so it renders on every request: `/` and `/runs/[id]`. Checked against the Next.js 16.4.5 documentation on 2026-12-21: this route segment config is supported without Cache Components, and a route that exports it errors once `cacheComponents` is enabled, so the two settings go together. The production build in `/verify` proves it: a run submitted after the build must appear in the list.
 
 ## 2. Modules and boundaries
 
 | Module | Holds | May import |
 |---|---|---|
-| `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check, the SHA-256 of bytes. No I/O | Nothing from the other three |
-| `db` | Schema, queries, including superseded in the list query. The only module that imports `better-sqlite3` | `domain` |
+| `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
+| `db` | Schema, queries, including superseded in the list and run queries. The only module that imports `better-sqlite3` | `domain` |
 | `storage` | Artifact files: writing a run's images, reading one image, and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
 
@@ -124,7 +124,7 @@ The `testdiff` report is stored raw in one column and parsed when read. It is no
 
 ### Derived values
 
-- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch`, whatever its status, is newer. Computed only in SQL, in the `db` list query, over all runs and not only the listed ones.
+- **Superseded (R3):** a run is superseded when its status is `pending` and another run with the same `repo` and `branch`, whatever its status, is newer. Computed only in SQL, over all runs and not only the listed ones. The condition is defined once, in `src/db/superseded.ts`, and used by the list query and the run query.
 - **Order of runs:** "newer" and "newest first" always compare `(created_at, rowid)`. `rowid` breaks the tie when two runs carry the same `created_at`, which happens when they arrive in the same millisecond (in Vitest, for example), so the order and the superseded label are deterministic.
 - **Counts in the list:** failed checks, `findings`, `allowed` and screenshots are computed when read, not stored. The list query selects the stored `testdiff` text, and `domain` parses it and counts `findings` and `allowed`. SQLite JSON functions are not used for this: they fail with "malformed JSON" at about 1000 nesting levels, which a report accepted at ingest can have, so one such report would break the whole list.
 
@@ -343,11 +343,26 @@ The reason for a 500 is logged on the server; the body never carries it.
 
 ### Run detail (`/runs/[id]`)
 
-- Checks in submission order, with command, duration and output tail. Failed ones stand out.
-- `testdiff`: either "not submitted", or `findings` and `allowed`. Each allowed entry shows its `reason` and `source`. A finding of a kind the UI does not know is shown generically: `kind`, `path`, `line` and its raw JSON.
-- If the stored report cannot be read in the expected shape, the raw JSON is shown with a warning.
-- Screenshots, served by `GET /api/artifacts/[id]`.
-- The decision form. An approval that needed a note under R11 is labelled as an override.
+Server-rendered on every request. In the run list, the title links to it; the other cells are unchanged. Links are plain `<a>`, not `next/link`, which would prefetch run pages while the list is shown.
+
+The run is read by `findRunDetail` in `db`. The id from the URL is only a SQL parameter. An unknown id, including one that is not a UUID, answers 404 with "Run not found" and a link to `/`.
+
+In this order:
+
+1. A link "All runs" to `/`, then the title as the only `h1`.
+2. Repo, branch, the full commit SHA, the pull request link when present (`rel="noreferrer"`), the submission time as `2026-12-22 01:02:03 UTC` in a `<time>` element, the status, and the superseded label as in the list.
+3. **Checks**, in submission order: name, status (`failed` in the failed style), the duration when present (0 is present), the command, and the output in a `<details>`, open for a failed check and closed for the others. Without an output nothing is shown; an empty output shows "The output is empty.". Skipped checks are always shown (R12).
+4. **testdiff**: one sentence for "not submitted", "cannot be read", or the number of `findings` and `allowed` (R5).
+5. **Screenshots**, in submission order, served by `GET /api/artifacts/[id]`: loaded lazily, linked to the original, with the original name as `alt` and as a caption. Without images, a sentence says so.
+
+Durations: below 1000 ms `999 ms`; below one minute one decimal, cut and not rounded (59999 ms is `59.9 s`); otherwise `1 min 5 s`.
+
+Every submitted value is plain React text, as sent: no `dangerouslySetInnerHTML`, and terminal color codes are not removed. Commands and outputs keep their line breaks and wrap; long values and wide images never make the page wider than the window.
+
+Still to come:
+
+- Slice 6B, the full `testdiff` report: each finding and each allowed entry with its `reason` and `source`. A finding of a kind the UI does not know is shown generically: `kind`, `path`, `line` and its raw JSON. If the stored report cannot be read in the expected shape, the raw JSON is shown with a warning.
+- Slice 7, the decision form. An approval that needed a note under R11 is labelled as an override.
 
 ## 6. Access control without authentication (R13)
 
@@ -416,8 +431,8 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs.
-- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
+- **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
   - a forced file-write failure and a forced database failure each leave no row and no `artifacts/<runId>/`;
@@ -437,7 +452,9 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 Runs against the production build on its own port, bound to `127.0.0.1`, with a temporary `PROOFBOARD_DATA_DIR` and `reuseExistingServer: false`. Data is created only through the real `POST /api/runs`, never by writing to the database.
 
-`e2e/artifacts.spec.ts`: an image sent through `POST /api/runs` loads in a page of the board; a page served from another origin (`127.0.0.1` on another port) cannot show it; a request for it with a foreign `Host` gets 403. No screen shows the artifact id yet, so the tests read it from the file name in `artifacts/<runId>/`.
+`e2e/artifacts.spec.ts`: an image sent through `POST /api/runs` loads in a page of the board; a page served from another origin (`127.0.0.1` on another port) cannot show it; a request for it with a foreign `Host` gets 403. The tests read the artifact id from the file name in `artifacts/<runId>/`.
+
+`e2e/run-detail.spec.ts`: a run opened from the list by its title shows its checks in order, opens only the failed output, keeps an output's exact text (a leading empty line, a color code and a `<script>` tag), shows the captions, loads an image and logs no console error; the older pending run shows "superseded" and the newer one does not; an unknown id answers 404 and links back to the list; 200-character names, a 500-character `prUrl`, a 2000-character command, a 3000-character output without spaces, a 255-character image name and a 4000-pixel-wide image do not widen the page.
 
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
 
@@ -461,3 +478,7 @@ Confirmed in Slice 2 (2026-12-21):
 Confirmed in Slice 5A (2026-12-22):
 
 - **Build without the variable, with `storage`.** With `PROOFBOARD_DATA_DIR` unset, `next build` passes, now that `storage` reads the variable as well.
+
+Confirmed in Slice 6A (2026-12-22):
+
+- **Build without the variable, with the run page.** With `PROOFBOARD_DATA_DIR` unset, `next build` passes and lists `/runs/[id]` as a dynamic route.

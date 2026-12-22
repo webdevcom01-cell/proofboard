@@ -48,6 +48,47 @@ td code,
   font-weight: 600;
 }
 
+/* Submitted text can be long and without spaces: it wraps instead of widening the page. */
+.run-page {
+  overflow-wrap: anywhere;
+}
+
+.run-page pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.run-page img {
+  max-width: 100%;
+  height: auto;
+}
+
+.run-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.2rem 1rem;
+}
+
+.run-facts dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.checks,
+.screenshots {
+  padding-left: 0;
+  list-style: none;
+}
+
+.check {
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #ccc;
+}
+
+.screenshots figure {
+  margin: 0 0 1rem;
+}
+
 .superseded {
   margin-left: 0.5rem;
   padding: 0 0.4rem;

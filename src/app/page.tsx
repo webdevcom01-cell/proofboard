@@ -93,7 +93,10 @@ function RunRow({ run }: { readonly run: RunListItem }): JSX.Element {
       <td>
         <code>{run.commitSha.slice(0, SHORT_SHA_LENGTH)}</code>
       </td>
-      <td>{run.title}</td>
+      <td>
+        {/* A plain link: next/link would prefetch every listed run page. */}
+        <a href={`/runs/${run.id}`}>{run.title}</a>
+      </td>
       <td className={run.failedChecks > 0 ? "count failed" : "count"}>{run.failedChecks}</td>
       <TestdiffCells testdiff={run.testdiff} />
       <td className="count">{run.screenshots}</td>
