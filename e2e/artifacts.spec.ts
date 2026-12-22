@@ -11,8 +11,8 @@ const PNG_1X1 = Buffer.from(
 );
 
 /**
- * Submits a run with one PNG through the real ingest. No screen shows the
- * artifact id yet, so it is read from the one file name in `artifacts/<runId>/`.
+ * Submits a run with one PNG through the real ingest. The artifact id is read
+ * from the one file name in `artifacts/<runId>/`.
  */
 async function submitImage(request: APIRequestContext, shaDigit: string): Promise<string> {
   const run = {
