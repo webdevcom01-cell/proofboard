@@ -83,7 +83,14 @@ describe("findRunDetail: fields", () => {
       status: "pending",
       createdAt: "2026-12-22T01:02:03.456Z",
       superseded: false,
-      testdiff: { kind: "reported", findings: 2, allowed: 1 },
+      testdiff: {
+        kind: "reported",
+        findings: [
+          { form: "generic", raw: { ok: true, value: "{}" } },
+          { form: "generic", raw: { ok: true, value: "{}" } },
+        ],
+        allowed: [{ form: "raw", raw: { ok: true, value: "{}" } }],
+      },
       checks: [
         {
           name: "unit",
@@ -125,11 +132,15 @@ describe("findRunDetail: fields", () => {
     expect(absent).not.toHaveProperty("durationMs");
   });
 
+  // testdiff-allow: the run query returns the report, not only its counts
   it("marks an unreadable stored report", () => {
     seedRun("run-1");
     database.prepare("UPDATE runs SET testdiff = ? WHERE id = ?").run("{not json", "run-1");
 
-    expect(findRunDetail(database, "run-1")?.testdiff).toEqual({ kind: "unreadable" });
+    expect(findRunDetail(database, "run-1")?.testdiff).toEqual({
+      kind: "unreadable",
+      stored: "{not json",
+    });
   });
 
   it("includes only the checks and screenshots of the requested run", () => {

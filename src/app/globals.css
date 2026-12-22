@@ -63,19 +63,27 @@ td code,
   height: auto;
 }
 
-.run-facts {
+.run-facts,
+.testdiff-details {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.2rem 1rem;
 }
 
-.run-facts dd {
+.run-facts dd,
+.testdiff-details dd {
   margin: 0;
   min-width: 0;
 }
 
+/* Values from a testdiff report keep every space and line break: "a b" and "a  b" differ. */
+.testdiff-report {
+  white-space: pre-wrap;
+}
+
 .checks,
-.screenshots {
+.screenshots,
+.testdiff-entries {
   padding-left: 0;
   list-style: none;
 }
