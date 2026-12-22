@@ -6,6 +6,7 @@ import {
   MAX_SCREENSHOTS,
   parseScreenshotContent,
 } from "@/domain/screenshots";
+import { hasMediaType } from "../media-type";
 
 export type SubmissionErrorCode =
   "invalid_request" | "invalid_json" | "invalid_run" | "invalid_screenshot";
@@ -39,11 +40,6 @@ function fail(
   message: string,
 ): { readonly ok: false; readonly error: SubmissionError } {
   return { ok: false, error: { code, message } };
-}
-
-function isMultipart(request: Request): boolean {
-  const mediaType = request.headers.get("content-type")?.split(";")[0];
-  return mediaType?.trim().toLowerCase() === MULTIPART_MEDIA_TYPE;
 }
 
 async function readFormData(request: Request): Promise<FormData | undefined> {
@@ -108,7 +104,7 @@ export async function readSubmission(
   request: Request,
 ): Promise<Result<Submission, SubmissionError>> {
   // Checked first: `formData()` would also parse a URL-encoded body.
-  if (!isMultipart(request)) {
+  if (!hasMediaType(request, MULTIPART_MEDIA_TYPE)) {
     return fail("invalid_request", `Send the request as ${MULTIPART_MEDIA_TYPE}.`);
   }
   const formData = await readFormData(request);
