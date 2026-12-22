@@ -116,11 +116,20 @@ function fakeReport(count: number): Record<string, unknown> {
   return { schemaVersion: 1, head: { commit: "a".repeat(40) }, findings, allowed: [] };
 }
 
+/**
+ * The environment of the script and of the checks it runs, without `NO_COLOR`
+ * and `FORCE_COLOR`: when both are set, Node prints a warning on stderr in
+ * every process, and the outputs the tests compare change. Node leaves out
+ * a variable whose value is `undefined`.
+ */
+const SCRIPT_ENV = { ...process.env, NO_COLOR: undefined, FORCE_COLOR: undefined };
+
 /** Async, so a fake board served from this process can still answer. */
 function runScript(directory: string, args: readonly string[]): Promise<ScriptResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SCRIPT, ...args], {
       cwd: directory,
+      env: SCRIPT_ENV,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -261,9 +270,11 @@ test("cuts each output to 65536 UTF-8 bytes after decoding, never inside a chara
   await page.goto(lines[3] ?? "");
   const outputs = (await checkOutputs(page)).map((output) => output ?? "");
   expect(outputs).toHaveLength(4);
-  for (const output of outputs) {
-    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(65536);
-  }
+  // The longest tail that starts on a character boundary: 65536 bytes, or 65535
+  // when the text is made of 3-byte characters (U+FFFD and €).
+  expect(outputs.map((output) => Buffer.byteLength(output, "utf8"))).toEqual([
+    65536, 65535, 65536, 65535,
+  ]);
   const [big, invalid, emoji, euro] = outputs;
   expect(big?.endsWith("xč")).toBe(true);
   expect(invalid).toMatch(/^\uFFFD+$/);
