@@ -31,7 +31,7 @@ Every page exports `export const dynamic = "force-dynamic"`, so it renders on ev
 
 | Module | Holds | May import |
 |---|---|---|
-| `domain` | Types, input validation, the list filter, the note rule, image type detection, the local-request check, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
+| `domain` | Types, input validation, the list filter, the note rule, the readable view of a stored `testdiff` report, image type detection, the local-request check, the SHA-256 of bytes, the display format of a duration and a UTC time. No I/O | Nothing from the other three |
 | `db` | Schema, queries, including superseded in the list and run queries. The only module that imports `better-sqlite3` | `domain` |
 | `storage` | Artifact files: writing a run's images, reading one image, and removing a run's directory. The only module that imports `node:fs` | `domain` |
 | `app` | Pages, route handlers, `proxy.ts`, the ingest orchestration | `domain`, `db`, `storage` |
@@ -352,16 +352,23 @@ In this order:
 1. A link "All runs" to `/`, then the title as the only `h1`.
 2. Repo, branch, the full commit SHA, the pull request link when present (`rel="noreferrer"`), the submission time as `2026-12-22 01:02:03 UTC` in a `<time>` element, the status, and the superseded label as in the list.
 3. **Checks**, in submission order: name, status (`failed` in the failed style), the duration when present (0 is present), the command, and the output in a `<details>`, open for a failed check and closed for the others. Without an output nothing is shown; an empty output shows "The output is empty.". Skipped checks are always shown (R12).
-4. **testdiff**: one sentence for "not submitted", "cannot be read", or the number of `findings` and `allowed` (R5).
+4. **testdiff**: one sentence for "not submitted", "cannot be read", or the number of `findings` and `allowed` (R5). Below it, an unreadable report shows its stored text; a readable one shows every finding under "Findings", in the failed style, then every allowed entry under "Allowed" (R12), each in report order with its kind as a heading. A heading without entries is not shown.
 5. **Screenshots**, in submission order, served by `GET /api/artifacts/[id]`: loaded lazily, linked to the original, with the original name as `alt` and as a caption. Without images, a sentence says so.
 
 Durations: below 1000 ms `999 ms`; below one minute one decimal, cut and not rounded (59999 ms is `59.9 s`); otherwise `1 min 5 s`.
+
+The `testdiff` view is built in `domain` by `viewTestdiff`, from the stored text, with the same reading and shape check as the list counts; `app` only renders it:
+
+- Every finding shows its kind and `path`, with `:line` when it has one. The known kinds of testdiff v0.2.0 show their fields: `test-deleted` the test and where it was (`basePath:baseLine`), `test-disabled` the test, modifier and what it applies to, `only-added` the target's type and name, `expect-count-decreased` the test and the count before and after, `literal-changed` the test, matcher and the value before and after, `allow-missing-reason` the source. `file-deleted` shows nothing more.
+- A finding of an unknown kind, or of a known kind with a required field missing or of the wrong type, is shown generically: `kind`, `path` and `line` when they have the right type, and its raw JSON. A finding that is not an object is only raw JSON. Unknown extra fields of a complete known kind are not shown, as the testdiff contract tells consumers.
+- An allowed entry shows its finding, its reason and its source: a marker with path and line, or `.testdiff-allow` with its line. An entry without a finding object, a reason that is non-empty after trimming, or a known source is shown as raw JSON.
+- Raw JSON is compact, never indented. A value nested too deeply for `JSON.stringify` shows a sentence instead.
+- Every value of the report keeps its spaces and line breaks and wraps, so `"a b"` and `"a  b"` differ on the page.
 
 Every submitted value is plain React text, as sent: no `dangerouslySetInnerHTML`, and terminal color codes are not removed. Commands and outputs keep their line breaks and wrap; long values and wide images never make the page wider than the window.
 
 Still to come:
 
-- Slice 6B, the full `testdiff` report: each finding and each allowed entry with its `reason` and `source`. A finding of a kind the UI does not know is shown generically: `kind`, `path`, `line` and its raw JSON. If the stored report cannot be read in the expected shape, the raw JSON is shown with a warning.
 - Slice 7, the decision form. An approval that needed a note under R11 is labelled as an override.
 
 ## 6. Access control without authentication (R13)
@@ -431,7 +438,7 @@ Exit code: 0 when the server answered 201, even when a check failed or testdiff 
 
 ### Vitest
 
-- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
+- **Domain:** `RunInput` validation, the list filter, `testdiff` validation including commit comparison and case, the `testdiff` view (a real testdiff v0.2.0 report, each required field of each known kind missing or of the wrong type, findings and allowed entries of no known shape, the kind `__proto__`, 100000 nesting levels, and not submitted, unreadable and 0 findings as three cases), image type detection, the note rule (R11) in all four combinations, `isLocalRequest`, the SHA-256 of known inputs, the duration format at 0, 999, 1000, 59999, 60000 and 65000 ms, and the UTC time format.
 - **Database:** against a database file in a temporary directory: schema creation, `foreign_keys` is on, list order and filters, superseded, the 100-row limit, counts, "—" versus 0. The run query: every field, absent optional fields, an empty output apart from an absent one, no checks or screenshots of another run, an unknown id, superseded for an older pending run, a newer run and a decided run, and the order by `position`, tested with the stored positions reversed so an order by `rowid` fails.
 - **Handlers and proxy,** called directly with `Request` objects:
   - a valid submission creates the run, checks, artifact rows and files;
@@ -455,6 +462,8 @@ Runs against the production build on its own port, bound to `127.0.0.1`, with a 
 `e2e/artifacts.spec.ts`: an image sent through `POST /api/runs` loads in a page of the board; a page served from another origin (`127.0.0.1` on another port) cannot show it; a request for it with a foreign `Host` gets 403. The tests read the artifact id from the file name in `artifacts/<runId>/`.
 
 `e2e/run-detail.spec.ts`: a run opened from the list by its title shows its checks in order, opens only the failed output, keeps an output's exact text (a leading empty line, a color code and a `<script>` tag), shows the captions, loads an image and logs no console error; the older pending run shows "superseded" and the newer one does not; an unknown id answers 404 and links back to the list; 200-character names, a 500-character `prUrl`, a 2000-character command, a 3000-character output without spaces, a 255-character image name and a 4000-pixel-wide image do not widen the page.
+
+`e2e/testdiff-report.spec.ts`: a real testdiff v0.2.0 report shows all seven kinds, both reasons and both sources; a run without a report and one with 0 findings show different sentences and no entry headings; an unknown kind shows its raw JSON; `"a b"` and `"a  b"`, and the paths `a b.ts` and `a  b.ts`, differ in the rendered text, and a 3000-character value without spaces does not widen the page.
 
 Flow: the submitted run appears in the list, the filters narrow it, the detail page shows checks and `testdiff`, a screenshot loads, a decision with a note is saved, and the list reflects it.
 
