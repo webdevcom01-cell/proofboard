@@ -307,6 +307,21 @@ test("turns a testdiff that cannot report into a failed check", async ({ page, b
     `#!/usr/bin/env node\nprocess.stdout.write("not json");\n`,
   );
   const tooLarge = commitExecutable(directory, "too-large.mjs", fakeTestdiffSource(30000, 0));
+  const nullReport = commitExecutable(
+    directory,
+    "null-report.mjs",
+    `#!/usr/bin/env node\nprocess.stdout.write("null");\n`,
+  );
+  const nextVersion = commitExecutable(
+    directory,
+    "next-version.mjs",
+    `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ schemaVersion: 2, head: { commit: "x" }, findings: [], allowed: [] }));\n`,
+  );
+  const stdoutOnly = commitExecutable(
+    directory,
+    "stdout-only.mjs",
+    `#!/usr/bin/env node\nprocess.stdout.write("broken on stdout");\nprocess.exitCode = 2;\n`,
+  );
   const cases = [
     { repo: "e2e-submit-testdiff-ref", base: "no-such-ref", bin: TESTDIFF_BIN, says: "bad-ref" },
     {
@@ -317,6 +332,24 @@ test("turns a testdiff that cannot report into a failed check", async ({ page, b
     },
     { repo: "e2e-submit-testdiff-not-json", base: "base", bin: notJson, says: "not JSON" },
     { repo: "e2e-submit-testdiff-too-large", base: "base", bin: tooLarge, says: "1048576" },
+    {
+      repo: "e2e-submit-testdiff-null",
+      base: "base",
+      bin: nullReport,
+      says: "it is not an object",
+    },
+    {
+      repo: "e2e-submit-testdiff-next-version",
+      base: "base",
+      bin: nextVersion,
+      says: "schemaVersion is not 1",
+    },
+    {
+      repo: "e2e-submit-testdiff-stdout-only",
+      base: "base",
+      bin: stdoutOnly,
+      says: "broken on stdout",
+    },
   ];
 
   for (const { repo, base, bin, says } of cases) {

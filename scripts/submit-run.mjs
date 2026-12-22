@@ -373,7 +373,9 @@ function runTestdiff(bin, base) {
     return failed(`testdiff could not run: ${result.error.message}`);
   }
   if (result.status !== 0 && result.status !== 1) {
-    return failed(result.stderr || `testdiff exited with ${result.status ?? result.signal}`);
+    return failed(
+      result.stderr || result.stdout || `testdiff exited with ${result.status ?? result.signal}`,
+    );
   }
   /** @type {unknown} */
   let report;
@@ -385,6 +387,12 @@ function runTestdiff(bin, base) {
   } catch (error) {
     return failed(
       `testdiff printed output that is not JSON (${messageOf(error)}).\n${result.stderr}`,
+    );
+  }
+  const problem = reportShapeProblem(report);
+  if (problem !== undefined) {
+    return failed(
+      `testdiff printed JSON that is not a testdiff report: ${problem}.\n${result.stderr}`,
     );
   }
   const size = Buffer.byteLength(compact, "utf8");
@@ -440,6 +448,32 @@ async function rejectionOf(response) {
  */
 function fieldOf(value, name) {
   return typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
+}
+
+/**
+ * The shape the board requires of a report (DESIGN section 4), so a report of
+ * another shape becomes a failed check (R7) instead of losing the whole run.
+ * Whether `head.commit` is this commit (R6) is left to the board.
+ * @param {unknown} report
+ * @returns {string | undefined} What is wrong, or `undefined`.
+ */
+function reportShapeProblem(report) {
+  if (typeof report !== "object" || report === null || Array.isArray(report)) {
+    return "it is not an object";
+  }
+  if (fieldOf(report, "schemaVersion") !== 1) {
+    return "schemaVersion is not 1";
+  }
+  if (typeof fieldOf(fieldOf(report, "head"), "commit") !== "string") {
+    return "head.commit is not a string";
+  }
+  if (!Array.isArray(fieldOf(report, "findings"))) {
+    return "findings is not an array";
+  }
+  if (!Array.isArray(fieldOf(report, "allowed"))) {
+    return "allowed is not an array";
+  }
+  return undefined;
 }
 
 /**
