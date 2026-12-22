@@ -8,7 +8,7 @@ import {
   type ScreenshotDetail,
 } from "@/db/run-detail";
 import { formatDuration, formatUtcTime } from "@/domain/format";
-import type { TestdiffSummary } from "@/domain/testdiff-report";
+import { TestdiffReport } from "./testdiff-report";
 
 export const dynamic = "force-dynamic";
 
@@ -85,22 +85,6 @@ function CheckItem({ check }: { readonly check: CheckDetail }): JSX.Element {
   );
 }
 
-function plural(count: number, singular: string, pluralForm: string): string {
-  return `${count} ${count === 1 ? singular : pluralForm}`;
-}
-
-/** R5: "not submitted" is never 0 findings. */
-function testdiffSentence(testdiff: TestdiffSummary): string {
-  switch (testdiff.kind) {
-    case "not-submitted":
-      return "No testdiff report was submitted with this run.";
-    case "unreadable":
-      return "The stored testdiff report cannot be read.";
-    case "reported":
-      return `testdiff reported ${plural(testdiff.findings, "finding", "findings")} and ${plural(testdiff.allowed, "allowed entry", "allowed entries")}.`;
-  }
-}
-
 function ScreenshotItem({ screenshot }: { readonly screenshot: ScreenshotDetail }): JSX.Element {
   const source = `/api/artifacts/${screenshot.id}`;
   return (
@@ -158,7 +142,7 @@ export default async function RunPage({
         ))}
       </ol>
       <h2>testdiff</h2>
-      <p>{testdiffSentence(run.testdiff)}</p>
+      <TestdiffReport testdiff={run.testdiff} />
       <h2>Screenshots</h2>
       <Screenshots screenshots={run.screenshots} />
     </main>

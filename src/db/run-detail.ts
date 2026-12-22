@@ -1,6 +1,6 @@
 import type { RunStatus } from "@/domain/run-filter";
 import type { CheckStatus } from "@/domain/run-input";
-import { summarizeTestdiff, type TestdiffSummary } from "@/domain/testdiff-report";
+import { type TestdiffView, viewTestdiff } from "@/domain/testdiff-view";
 import type { DatabaseConnection } from "./connection";
 import { SUPERSEDED_SQL } from "./superseded";
 
@@ -34,7 +34,7 @@ export interface RunDetail {
   /** R3: derived here, never stored. */
   readonly superseded: boolean;
   /** R5: "not submitted" is its own kind, never 0 findings. */
-  readonly testdiff: TestdiffSummary;
+  readonly testdiff: TestdiffView;
   /** In submission order. */
   readonly checks: readonly CheckDetail[];
   /** In submission order. */
@@ -107,7 +107,7 @@ export function findRunDetail(database: DatabaseConnection, id: string): RunDeta
     ...fields,
     ...(prUrl !== null && { prUrl }),
     superseded: superseded === 1,
-    testdiff: summarizeTestdiff(testdiff),
+    testdiff: viewTestdiff(testdiff),
     checks: checks.map(toCheckDetail),
     screenshots,
   };
